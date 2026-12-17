@@ -18,7 +18,7 @@ Follow these steps in order. Never run `git add`, `git commit` or `git push`.
 
 ## 1. Checks
 
-Run `npm run lint`, `npx tsc --noEmit` and `npm test`.
+Run `npm run lint`, `npm run typecheck` and `npm test`.
 If any check fails, stop: report the failure and fix it with the user. Do not draft commits for a red step.
 
 ## 2. Plan

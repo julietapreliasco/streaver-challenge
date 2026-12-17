@@ -22,7 +22,7 @@ Open [http://localhost:3000](http://localhost:3000).
 - `npm run dev`: start the development server
 - `npm run build`: build for production
 - `npm run lint`: run ESLint
-- `npx tsc --noEmit`: typecheck
+- `npm run typecheck`: generate the Next.js route types, then typecheck
 - `npm test`: run the tests once
 - `npm run test:watch`: rerun the affected tests on every change
 
