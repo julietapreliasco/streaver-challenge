@@ -9,13 +9,20 @@ import { pathToFileURL } from "node:url";
 const MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 const ADD = new Set(["install", "i", "in", "add", "a"]);
 const REMOVE = new Set(["uninstall", "un", "remove", "rm", "r"]);
+// Redirections with their target: `2>&1`, `>&2`, `2>/dev/null`, `> log`, `&> log`, `< in`.
+// They go before splitting, or `2>&1` is cut at `&` and the target reads as a package.
+// The target stops at a separator, so `2>/dev/null;npm i x` still splits at `;`.
+const REDIRECTION = /&>>?\s*[^\s;&|]+|\d*(?:>>?|<)&?\s*[^\s;&|]+/g;
 
 /**
  * Returns the first command segment that adds or removes a dependency, or null.
  * `npm install` and `npm ci` (install from the lockfile) are allowed.
+ *
+ * @param {string} command
+ * @returns {string | null}
  */
 export function findDependencyChange(command) {
-  const segments = command.split(/&&|\|\||[;|&\n]/);
+  const segments = command.replace(REDIRECTION, " ").split(/&&|\|\||[;|&\n]/);
 
   for (const segment of segments) {
     const tokens = segment.trim().split(/\s+/).filter(Boolean);
