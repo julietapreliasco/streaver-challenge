@@ -12,8 +12,11 @@ Requirements: Node.js 22.22.2+, 24.15+ or 26+ (`.nvmrc` pins the version used in
 
 ```bash
 npm install
+npm run setup
 npm run dev
 ```
+
+`npm run setup` creates the SQLite database (`prisma/dev.db`), applies the migrations and seeds 10 users and 100 posts. The connection string is in `.env`, committed on purpose.
 
 Open [http://localhost:3000](http://localhost:3000).
 
@@ -25,6 +28,10 @@ Open [http://localhost:3000](http://localhost:3000).
 - `npm run typecheck`: generate the Next.js route types, then typecheck
 - `npm test`: run the tests once
 - `npm run test:watch`: rerun the affected tests on every change
+- `npm run setup`: apply the migrations and seed the database
+- `npm run db:migrate`: create and apply a migration after a schema change
+- `npm run db:seed`: reset the tables to the seed data
+- `npm run db:reset`: drop the database, apply the migrations and seed it again
 
 ## Assumptions
 

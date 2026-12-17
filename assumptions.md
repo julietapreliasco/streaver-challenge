@@ -24,3 +24,10 @@ Assumptions and trade-offs made during development, with the reason for each.
 - **Hooks and permissions are guardrails, not a security boundary.** They match command text, so they catch the usual mistake but not a deliberate bypass.
 
 Details and limits are in [docs/ai-workflow.md](docs/ai-workflow.md).
+
+## Database
+
+- **The seed reads a committed snapshot of the JSONPlaceholder data.** It works without network access and every clone gets the same data. If JSONPlaceholder changes, the snapshot does not follow.
+- **Deletes are real, and `npm run db:seed` restores the data.** The seed resets both tables to the snapshot, so running it twice gives the same state.
+- **Users keep only `id`, `name`, `username` and `email`.** The app does not use address, phone, website or company.
+- **Prisma is pinned to 7.10.1.** The npm `latest` tag of `prisma` points to a v8 release candidate.
