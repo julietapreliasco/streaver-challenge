@@ -5,7 +5,7 @@ Assumptions and trade-offs made during development, with the reason for each.
 ## Setup
 
 - **Next.js 16 with the App Router.** It is the current `create-next-app` default, and the challenge only asks for Next.js.
-- **Node 22.22.2+ (`engines`), developed on Node 26 (`.nvmrc`).** The floor comes from the test tools (Vitest 5, jsdom), not from Next.js, so older versions are warned up front.
+- **Node 22 or later (exact range in `engines`).** The test tools set the minimum, not Next.js.
 - **Tailwind CSS for styling.** The challenge suggests it for the card UI, and it ships with `create-next-app`.
 - **Zod for input validation.** One schema validates API inputs at runtime and gives the TypeScript types.
 - **`experimental.agentFeedback` is off.** It makes `next dev` write unrelated agent instructions into `AGENTS.md`.

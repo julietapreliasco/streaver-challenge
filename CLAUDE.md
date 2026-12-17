@@ -8,7 +8,9 @@
 - `npm run dev`: start the app
 - `npm run lint`: lint
 - `npx tsc --noEmit`: typecheck
-- Add the test, migration and seed commands once they exist
+- `npm test`: run the tests once (`vitest run`)
+- `npm run test:watch`: tests in watch mode, for local development only
+- Add the migration and seed commands once they exist
 
 ## Conventions
 - Simplicity first: add an abstraction, pattern or dependency only when a current requirement needs it. Simple does not mean skipping validation, error handling or tests
