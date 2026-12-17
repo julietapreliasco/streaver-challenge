@@ -58,3 +58,6 @@ Each entry records what the AI proposed, why it was wrong and what changed.
 | Step | What the AI proposed | Why it was wrong | What changed |
 |---|---|---|---|
 | Planning | Remove a post card optimistically as soon as the user confirms the delete | On a bad connection the delete may never reach the server. A user offline would see the post vanish and think the delete worked | The card stays until the server confirms. Offline, it shows "Pending deletion" with Undo |
+| 1 | Set `engines` to `>=22.22.2`, as if the test tools had a simple floor | Vitest and jsdom skip the odd Node versions, and jsdom needs 24.15 within Node 24. The range let in versions where the tests fail | `engines` copies the intersection of their ranges: `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` |
+| 1 | Count `tsc` as checking every `.ts` file | `**` in `tsconfig.json` skips dot folders, so the hook test in `.claude/` was never typechecked | `tsconfig.json` includes `.claude/**/*.ts`, and the hook has JSDoc types |
+| 1 | Strip redirections such as `2>&1` before splitting a command, with `\S+` as the target | `\S+` also took a separator glued to the target, so `npm ci 2>/dev/null; npm i axios` slipped through. The `reviewer` subagent caught it | The target stops at `;`, `&` or `\|`, and a test covers it |
