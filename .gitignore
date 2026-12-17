@@ -42,3 +42,6 @@ next-env.d.ts
 
 CLAUDE.local.md
 private/
+
+# claude code personal settings
+.claude/settings.local.json
