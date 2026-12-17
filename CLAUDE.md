@@ -10,7 +10,11 @@
 - `npm run typecheck`: generate the Next.js route types, then typecheck
 - `npm test`: run the tests once (`vitest run`)
 - `npm run test:watch`: tests in watch mode, for local development only
-- Add the migration and seed commands once they exist
+- `npm run setup`: apply the migrations and seed the database (fresh clone)
+- `npm run db:migrate`: regenerate the client, then create and apply a migration (`npm run db:migrate -- --name <change>`)
+- `npm run db:seed`: reset the tables to the seed snapshot
+- `npm run db:reset`: drop, migrate and seed. Prisma blocks it for AI agents: ask the user to run it
+- Database rules live in `prisma/CLAUDE.md`
 
 ## Conventions
 - Simplicity first: add an abstraction, pattern or dependency only when a current requirement needs it. Simple does not mean skipping validation, error handling or tests
