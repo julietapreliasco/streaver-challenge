@@ -8,7 +8,7 @@ Next.js (App Router), TypeScript, Prisma, SQLite, Tailwind CSS and Zod.
 
 ## Getting started
 
-Requirements: Node.js 20.9 or later.
+Requirements: Node.js 22.22.2+, 24.15+ or 26+ (`.nvmrc` pins the version used in development and CI).
 
 ```bash
 npm install
@@ -22,7 +22,9 @@ Open [http://localhost:3000](http://localhost:3000).
 - `npm run dev`: start the development server
 - `npm run build`: build for production
 - `npm run lint`: run ESLint
-- `npx tsc --noEmit`: typecheck
+- `npm run typecheck`: generate the Next.js route types, then typecheck
+- `npm test`: run the tests once
+- `npm run test:watch`: rerun the affected tests on every change
 
 ## Assumptions
 

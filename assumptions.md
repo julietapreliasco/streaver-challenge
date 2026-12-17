@@ -4,21 +4,23 @@ Assumptions and trade-offs made during development, with the reason for each.
 
 ## Setup
 
-- **Next.js 16 with the App Router.** It is the current default from `create-next-app`, and the challenge only asks for Next.js.
-- **Node.js 20.9 or later.** It is the minimum version Next.js 16 requires (`engines` field in its `package.json`).
-- **`.nvmrc` pins Node 26 and `engines` sets the floor at 20.9.** `.nvmrc` picks the version used to develop and test the project (the current LTS), so `nvm use` gives everyone the same one. `engines` keeps the real minimum that Next.js needs, so older supported versions are not turned away.
+- **Next.js 16 with the App Router.** It is the current `create-next-app` default, and the challenge only asks for Next.js.
+- **Node 22 or later (exact range in `engines`).** The test tools set the minimum, not Next.js.
 - **Tailwind CSS for styling.** The challenge suggests it for the card UI, and it ships with `create-next-app`.
-- **Zod for input validation.** It validates API inputs at runtime and gives TypeScript types from the same schema.
-- **The README lists only commands that already exist.** A fresh clone must run with the README steps alone, so new commands are added when they are created.
-- **`experimental.agentFeedback` is disabled.** `create-next-app` enabled it. With it on, `next dev` writes a block into `AGENTS.md` that tells coding agents to send usage feedback to the Next.js team. The project does not need it, and it adds instructions unrelated to the challenge. With the flag off, `next dev` removes the block itself.
-- **`cacheComponents` and `partialPrefetching` stay enabled.** They are the `create-next-app` defaults, and the Next.js docs say to enable them together: `cacheComponents` without `partialPrefetching` logs a warning. Both become the default in the next major version.
+- **Zod for input validation.** One schema validates API inputs at runtime and gives the TypeScript types.
+- **`experimental.agentFeedback` is off.** It makes `next dev` write unrelated agent instructions into `AGENTS.md`.
+- **`cacheComponents` and `partialPrefetching` stay on.** They are the `create-next-app` defaults, the docs pair them, and both become the default in the next major.
+- **Dependencies and config are added when a requirement needs them.**
+
+## Testing and CI
+
+- **Vitest is the test runner.** Next.js documents it, it runs TypeScript and ESM without setup, and its fake timers cover the timeout and retry tests.
+- **`npm test` runs `vitest run`.** CI and `/close-step` need a run that exits; `npm run test:watch` is for local development.
+- **One CI job runs lint, typecheck, tests and build in order.** The project is small, so parallel jobs would add setup without saving time.
 
 ## AI tooling
 
-- **Claude Code tooling is committed to the repo.** `.claude/settings.json`, the hooks, the `close-step` skill and the `reviewer` subagent are part of how the project is built, so anyone who clones it gets the same rules. Personal settings stay out of git (`.claude/settings.local.json`, `CLAUDE.local.md`).
-- **`CLAUDE.md` imports `AGENTS.md`.** Claude Code does not read `AGENTS.md` when a `CLAUDE.md` exists, so without the import it would miss the Next.js warning that this version differs from its training data.
-- **The hooks are plain Node scripts.** Node is already required, so they need no `jq` and run on any OS. The dependency rule is a pure function that can be unit tested.
-- **Permissions and hooks are guardrails, not a security boundary.** They match command text, so they catch the usual mistake but not a deliberate bypass such as `git -C . commit`. The dependency hook also blocks commands that only mention an install inside a string: a false positive is cheaper than a missed install.
-- **The lint hook reports and does not block.** It runs after the file is written, so it sends the errors back to Claude to fix. Typecheck is not in a hook because `tsc` checks the whole project and is too slow for every edit; `/close-step` and CI run it.
-- **The `reviewer` subagent has Bash.** It needs `git diff`, so its read-only rule lives in its prompt and in the git deny rules, not in its tool list.
-- **`docs/plan.md` is the public plan in English.** Personal notes stay out of the repo.
+- **Claude Code tooling is committed.** Settings, hooks, the `close-step` skill and the `reviewer` subagent are part of how the project is built, so a clone gets the same rules. Personal settings stay out of git.
+- **Hooks and permissions are guardrails, not a security boundary.** They match command text, so they catch the usual mistake but not a deliberate bypass.
+
+Details and limits are in [docs/ai-workflow.md](docs/ai-workflow.md).

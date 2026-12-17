@@ -12,7 +12,7 @@
 
 ## Checklist
 
-- [ ] `npm run lint`, `npx tsc --noEmit` and `npm test` pass
+- [ ] `npm run lint`, `npm run typecheck` and `npm test` pass
 - [ ] Assumptions and trade-offs are logged in `assumptions.md`
 - [ ] New commands are listed in `README.md`
 
