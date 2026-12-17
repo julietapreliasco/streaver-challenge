@@ -30,8 +30,9 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files: .env is committed on purpose (the challenge asks for it)
 .env*
+!.env
 
 # vercel
 .vercel
@@ -45,3 +46,7 @@ private/
 
 # claude code personal settings
 .claude/settings.local.json
+
+# prisma
+/generated/
+/prisma/*.db*
