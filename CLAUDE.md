@@ -1,3 +1,5 @@
+@AGENTS.md
+
 ## Stack
 - Next.js (App Router), TypeScript, Prisma, SQLite, Tailwind CSS, Zod
 - Ask before adding any other dependency
@@ -17,12 +19,23 @@
 - Accessible UI: the dialog handles focus, keyboard and Escape
 - Test the critical paths: filter, delete and error states
 - Code, commits and docs in English; small, descriptive commits
-- Commits follow Conventional Commits without a scope or ticket id: `type: imperative summary`. Types: `feat`, `fix`, `test`, `docs`, `chore`, `refactor`
 
 ## Workflow
-- Work on one step at a time and propose a plan before coding
+- The plan is in `docs/plan.md`. Work on one step at a time and propose a plan before coding
 - Check the current Next.js and Prisma docs before using their APIs
 - Log every assumption or trade-off in `assumptions.md` when it is made, with the reason
-- Never run `git add` or `git commit`: the user stages and commits. Suggest the commit message instead
 - Before each commit, lint, typecheck and tests must pass
+- To close a step, run `/close-step`, then the `reviewer` subagent on the diff
 - A fresh clone must run using only the README steps
+
+## Git workflow
+- One branch and one pull request per plan step, named `type/short-name`
+- Never run `git add`, `git commit` or `git push`: the user stages, commits and pushes. Suggest the commit messages instead
+- Commits follow Conventional Commits without a scope or ticket id: `type: imperative summary`. Types: `feat`, `fix`, `test`, `docs`, `chore`, `refactor`
+- Pull requests follow `.github/pull_request_template.md`
+
+## Enforced rules
+Hooks and permissions in `.claude/settings.json` enforce some of these rules. They are guardrails, not a security boundary:
+- `git add`, `git commit` and `git push` are denied
+- Adding or removing a dependency (`npm install <pkg>`, `npm uninstall`, and the pnpm, yarn and bun equivalents) is blocked. `npm install` and `npm ci` are allowed
+- ESLint runs on every edited JS/TS file and reports errors back
