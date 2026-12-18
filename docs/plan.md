@@ -11,7 +11,7 @@ The app lists posts from its own API (Next.js, Prisma and SQLite), filters them 
 ## 1. Decisions
 
 **Product and architecture**
-- **Data:** Route Handlers (`GET /api/posts`, `GET /api/users`, `DELETE /api/posts/:id`) that the client calls with fetch.
+- **Data:** Route Handlers (`GET /api/posts`, `GET /api/users`, `DELETE /api/posts/:id`) that the client calls with fetch. The `GET` handlers call `await connection()`: with Cache Components and the synchronous better-sqlite3 driver, the build prerendered them with build-time data.
 - **Filter:** a select with every author plus "All", synced with `?userId=`. It filters on the client over the full list, so it works offline with a single cache entry. The API has no `?userId=` (YAGNI).
 - **Pagination:** none, because the brief asks for all posts and there are 100. `Post.userId` has an index. To scale: cursor pagination and server-side filtering.
 - **Fields:** Post is stored whole (id, userId, title, body). User keeps only id, name, username and email.

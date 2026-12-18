@@ -11,6 +11,6 @@ Prisma 7 differs from v6, which most training data covers. Check the current doc
 ## Rules
 - Change the schema with `npm run db:migrate -- --name <change>` and commit the new migration. Never edit a migration that is already committed.
 - `migrate dev` does not regenerate the client or run the seed in Prisma 7. `npm run db:migrate` runs `prisma generate` first, so extra arguments such as `--name` reach `migrate dev`. If you call `prisma migrate dev` directly, run `npx prisma generate` too.
-- The seed validates `prisma/data/*.json` with the Zod schema in `snapshot.ts` before it writes, then resets both tables in one transaction. Keep it idempotent.
+- The seed logic lives in `seed-database.ts` (`seedDatabase`), shared by `seed.ts` and the integration tests. It validates `prisma/data/*.json` with the Zod schema in `snapshot.ts` before it writes, then resets both tables in one transaction. Keep it idempotent.
 - Prisma blocks `migrate reset` when an AI agent runs it. Ask the user to run `npm run db:reset`. Never bypass the guard.
 - Keep `prisma`, `@prisma/client` and `@prisma/adapter-better-sqlite3` on the same version. The npm `latest` tag of `prisma` points to a v8 release candidate: install with an explicit version.

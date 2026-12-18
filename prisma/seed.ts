@@ -1,8 +1,6 @@
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaClient } from "../generated/prisma/client";
-import posts from "./data/posts.json";
-import users from "./data/users.json";
-import { parseSnapshot } from "./snapshot";
+import { seedDatabase } from "./seed-database";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -12,17 +10,7 @@ if (!url) {
 const prisma = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url }) });
 
 async function main() {
-  // Validate before touching the database, so bad data never wipes the tables.
-  const snapshot = parseSnapshot({ users, posts });
-
-  // Reset to the snapshot in one transaction: running the seed twice gives the same state.
-  await prisma.$transaction([
-    prisma.post.deleteMany(),
-    prisma.user.deleteMany(),
-    prisma.user.createMany({ data: snapshot.users }),
-    prisma.post.createMany({ data: snapshot.posts }),
-  ]);
-
+  const snapshot = await seedDatabase(prisma);
   console.log(`Seeded ${snapshot.users.length} users and ${snapshot.posts.length} posts.`);
 }
 

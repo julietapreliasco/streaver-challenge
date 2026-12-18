@@ -31,3 +31,9 @@ Details and limits are in [docs/ai-workflow.md](docs/ai-workflow.md).
 - **Deletes are real, and `npm run db:seed` restores the data.** The seed resets both tables to the snapshot, so running it twice gives the same state.
 - **Users keep only `id`, `name`, `username` and `email`.** The app does not use address, phone, website or company.
 - **Prisma is pinned to 7.10.1.** The npm `latest` tag of `prisma` points to a v8 release candidate.
+
+## API
+
+- **Route Handlers that the client calls with fetch.** A client-side fetch is what lets the UI keep data visible, retry and queue deletes offline.
+- **Deleting a post that does not exist returns 404 with `code: "NOT_FOUND"`, and the client counts it as deleted.** On a bad connection the response to an earlier attempt may have been lost.
+- **The `GET` handlers call `connection()`.** Without it, Next.js prerendered them at build time (better-sqlite3 is synchronous), so deletes never showed in production.
