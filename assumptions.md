@@ -43,3 +43,9 @@ Details and limits are in [docs/ai-workflow.md](docs/ai-workflow.md).
 - **`/` redirects to `/posts` with a 307.** The app has one page, and a temporary redirect is not cached forever by browsers.
 - **The posts load in a `useEffect`, not with Suspense.** Suspense shows the fallback again on every refetch, which would hide loaded data on a bad connection.
 - **The client validates the API response with Zod.** A response with the wrong shape shows the error state instead of breaking a card.
+
+## Author filter
+
+- **The filter changes the URL with `history.pushState`, not `router.push`.** `router.push` asks the server for the page, so filtering would fail offline; `pushState` needs no network, and back and forward still work.
+- **The posts do not wait for the users.** The brief asks to list the posts and filter them by `userId`, and the posts alone cover both. If `/api/users` fails, the author shows as "User N".
+- **An invalid or unknown `userId` shows all posts.** A broken link still shows the posts instead of an empty page.
