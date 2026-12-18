@@ -1,26 +1,22 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
+/* Tokens from the Figma visual identity: light background, dark text, pastel details. */
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-page: #fffcf3;
+  --color-surface: #ffffff;
+  --color-skeleton: #eceee6;
+  --color-border: #d9ddd2;
+  --color-ink: #272f29;
+  --color-muted: #4d5d53;
+  --color-on-dark: #fffcf3;
+  --color-accent-green: #cdecc9;
+  --color-accent-pink: #f7ccd9;
+  /* Space Grotesk for interface text, Pixelify Sans only for titles. */
+  --font-sans: var(--font-space-grotesk);
+  --font-pixel: var(--font-pixelify-sans);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-page);
+  color: var(--color-ink);
 }
