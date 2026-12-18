@@ -14,7 +14,7 @@
 - `npm run db:migrate`: regenerate the client, then create and apply a migration (`npm run db:migrate -- --name <change>`)
 - `npm run db:seed`: reset the tables to the seed snapshot
 - `npm run db:reset`: drop, migrate and seed. Prisma blocks it for AI agents: ask the user to run it
-- Database rules live in `prisma/CLAUDE.md`
+- Database rules live in `prisma/CLAUDE.md`, API rules in `app/api/CLAUDE.md`
 
 ## Conventions
 - Simplicity first: add an abstraction, pattern or dependency only when a current requirement needs it. Simple does not mean skipping validation, error handling or tests
