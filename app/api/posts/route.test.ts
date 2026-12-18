@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Post } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { seedDatabase } from "@/prisma/seed-database";
 import { GET } from "./route";
+
+// The exact body, so a test fails if a database error ever reaches the client.
+const GENERIC_500 = {
+  error: { code: "INTERNAL_ERROR", message: "Something went wrong. Please try again." },
+};
 
 beforeEach(async () => {
   await seedDatabase(prisma);
@@ -16,7 +22,7 @@ describe("GET /api/posts", () => {
     const response = await GET();
 
     expect(response.status).toBe(200);
-    const posts = await response.json();
+    const posts: Post[] = await response.json();
     expect(posts).toHaveLength(100);
     expect(posts[0]).toEqual({
       id: 1,
@@ -24,7 +30,7 @@ describe("GET /api/posts", () => {
       title: expect.any(String),
       body: expect.any(String),
     });
-    expect(posts.map((post: { id: number }) => post.id)).toEqual(
+    expect(posts.map((post) => post.id)).toEqual(
       Array.from({ length: 100 }, (_, index) => index + 1),
     );
   });
@@ -42,9 +48,7 @@ describe("GET /api/posts", () => {
     const response = await GET();
 
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({
-      error: { code: "INTERNAL_ERROR", message: expect.any(String) },
-    });
+    expect(await response.json()).toEqual(GENERIC_500);
     expect(log).toHaveBeenCalled();
   });
 });

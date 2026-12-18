@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Post } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { seedDatabase } from "@/prisma/seed-database";
 import { GET as getPosts } from "../route";
 import { DELETE } from "./route";
+
+// The exact body, so a test fails if a database error ever reaches the client.
+const GENERIC_500 = {
+  error: { code: "INTERNAL_ERROR", message: "Something went wrong. Please try again." },
+};
 
 function deletePost(id: string) {
   return DELETE(new Request(`http://localhost/api/posts/${id}`, { method: "DELETE" }), {
@@ -30,7 +36,7 @@ describe("DELETE /api/posts/:id", () => {
   it("removes the post from the next GET /api/posts", async () => {
     await deletePost("1");
 
-    const posts: { id: number }[] = await (await getPosts()).json();
+    const posts: Post[] = await (await getPosts()).json();
     expect(posts).toHaveLength(99);
     expect(posts.some((post) => post.id === 1)).toBe(false);
   });
@@ -68,13 +74,12 @@ describe("DELETE /api/posts/:id", () => {
 
   it("returns a generic 500 error when the database fails", async () => {
     vi.spyOn(prisma.post, "deleteMany").mockRejectedValueOnce(new Error("SQLITE_BUSY: database is locked"));
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const response = await deletePost("1");
 
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({
-      error: { code: "INTERNAL_ERROR", message: expect.any(String) },
-    });
+    expect(await response.json()).toEqual(GENERIC_500);
+    expect(log).toHaveBeenCalled();
   });
 });
