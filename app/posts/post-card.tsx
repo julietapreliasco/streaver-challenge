@@ -2,11 +2,15 @@ import type { Post } from "@/lib/posts";
 
 const CARD = "flex flex-col gap-3 rounded-xl border border-border bg-surface p-6";
 
-// The author chip from the design comes in step 5, with /api/users.
-export function PostCard({ post }: { post: Post }) {
+export function PostCard({ post, authorName }: { post: Post; authorName: string }) {
   return (
     <article className={CARD}>
-      <p className="text-xs text-muted">#{post.id}</p>
+      <div className="flex items-center justify-between gap-3">
+        <span className="truncate rounded-full bg-accent-green px-2.5 py-1 text-xs font-bold">
+          {authorName}
+        </span>
+        <p className="text-xs text-muted">#{post.id}</p>
+      </div>
       <h2 className="text-lg leading-[1.3] font-bold break-words">{post.title}</h2>
       <p className="line-clamp-3 text-sm leading-normal break-words text-muted">{post.body}</p>
     </article>

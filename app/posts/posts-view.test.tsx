@@ -1,30 +1,75 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Post } from "@/lib/posts";
+import type { User } from "@/lib/users";
 import { PostsView } from "./posts-view";
+
+// useSearchParams reads the jsdom URL and re-renders on popstate. Next.js does the same
+// for pushState, which the beforeEach below emulates.
+vi.mock(import("next/navigation"), async (importOriginal) => {
+  const { ReadonlyURLSearchParams } = await importOriginal();
+  const { useSyncExternalStore } = await import("react");
+  function subscribe(onChange: () => void) {
+    window.addEventListener("popstate", onChange);
+    return () => window.removeEventListener("popstate", onChange);
+  }
+  return {
+    useSearchParams: () =>
+      new ReadonlyURLSearchParams(
+        useSyncExternalStore(subscribe, () => window.location.search),
+      ),
+  };
+});
 
 const POSTS: Post[] = [
   { id: 1, userId: 1, title: "First post", body: "First body" },
   { id: 2, userId: 2, title: "Second post", body: "Second body" },
 ];
 
-function mockFetch(...responses: Array<Response | Error>) {
-  const fetchMock = vi.fn<typeof fetch>();
-  for (const response of responses) {
-    if (response instanceof Error) {
-      fetchMock.mockRejectedValueOnce(response);
-    } else {
-      fetchMock.mockResolvedValueOnce(response);
-    }
-  }
+// User 3 has no posts.
+const USERS: User[] = [
+  { id: 1, name: "Leanne Graham" },
+  { id: 2, name: "Ervin Howell" },
+  { id: 3, name: "Clementine Bauch" },
+];
+
+type Reply = Response | Error;
+
+// Answers /api/posts with the given replies in order, and /api/users with a fresh reply each time.
+function mockApi(posts: Reply[], users: () => Reply = () => Response.json(USERS)) {
+  const queue = [...posts];
+  const fetchMock = vi.fn<typeof fetch>(async (input) => {
+    const reply = input === "/api/users" ? users() : queue.shift();
+    if (reply === undefined) throw new Error(`Unexpected request to ${String(input)}`);
+    if (reply instanceof Error) throw reply;
+    return reply;
+  });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
 
+function postRequests(fetchMock: ReturnType<typeof mockApi>) {
+  return fetchMock.mock.calls.filter(([input]) => input === "/api/posts").length;
+}
+
+function authorSelect() {
+  return screen.getByRole<HTMLSelectElement>("combobox", { name: "Author" });
+}
+
+beforeEach(() => {
+  window.history.replaceState(null, "", "/posts");
+  const pushState = window.history.pushState.bind(window.history);
+  vi.spyOn(window.history, "pushState").mockImplementation((...args) => {
+    pushState(...args);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("PostsView", () => {
@@ -35,10 +80,11 @@ describe("PostsView", () => {
 
     expect(screen.getByRole("status").textContent).toBe("Loading posts…");
     expect(screen.queryByRole("article")).toBeNull();
+    expect(authorSelect().disabled).toBe(true);
   });
 
-  it("shows a card for each post", async () => {
-    const fetchMock = mockFetch(Response.json(POSTS));
+  it("shows a card for each post with its author", async () => {
+    const fetchMock = mockApi([Response.json(POSTS)]);
 
     render(<PostsView />);
 
@@ -47,11 +93,95 @@ describe("PostsView", () => {
     expect(screen.getByRole("status").textContent).toBe("2 posts");
     expect(screen.getByRole("heading", { name: "First post" })).toBeDefined();
     expect(screen.getByText("Second body")).toBeDefined();
+    expect(await within(cards[0]).findByText("Leanne Graham")).toBeDefined();
+    expect(within(cards[1]).getByText("Ervin Howell")).toBeDefined();
     expect(fetchMock).toHaveBeenCalledWith("/api/posts");
+    expect(fetchMock).toHaveBeenCalledWith("/api/users");
+  });
+
+  it("keeps the posts and the filter working when the users fail to load", async () => {
+    mockApi([Response.json(POSTS)], () => new TypeError("Failed to fetch"));
+    const user = userEvent.setup();
+
+    render(<PostsView />);
+
+    const cards = await screen.findAllByRole("article");
+    expect(within(cards[0]).getByText("User 1")).toBeDefined();
+    await user.selectOptions(authorSelect(), "User 2");
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "Second post" })).toBeDefined();
+  });
+
+  it("applies the author filter from the initial URL", async () => {
+    window.history.replaceState(null, "", "/posts?userId=2");
+    mockApi([Response.json(POSTS)]);
+
+    render(<PostsView />);
+
+    const cards = await screen.findAllByRole("article");
+    expect(cards).toHaveLength(1);
+    expect(within(cards[0]).getByRole("heading", { name: "Second post" })).toBeDefined();
+    expect(screen.getByRole("status").textContent).toBe("1 of 2 posts");
+    expect(authorSelect().value).toBe("2");
+  });
+
+  it("filters the posts and updates the URL when an author is picked", async () => {
+    mockApi([Response.json(POSTS)]);
+    const user = userEvent.setup();
+
+    render(<PostsView />);
+    await screen.findAllByRole("article");
+    await screen.findByRole("option", { name: "Ervin Howell" });
+
+    await user.selectOptions(authorSelect(), "Ervin Howell");
+    expect(window.location.search).toBe("?userId=2");
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "Second post" })).toBeDefined();
+
+    await user.selectOptions(authorSelect(), "All authors");
+    expect(window.location.search).toBe("");
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+  });
+
+  it("counts a single filtered post in the singular", async () => {
+    window.history.replaceState(null, "", "/posts?userId=1");
+    mockApi([Response.json([POSTS[0]])]);
+
+    render(<PostsView />);
+
+    expect(await screen.findAllByRole("article")).toHaveLength(1);
+    expect(screen.getByRole("status").textContent).toBe("1 of 1 post");
+  });
+
+  it.each(["abc", "0", "-1", "1.5", "99"])("shows every post when userId is %j", async (userId) => {
+    window.history.replaceState(null, "", `/posts?userId=${userId}`);
+    mockApi([Response.json(POSTS)]);
+
+    render(<PostsView />);
+
+    expect(await screen.findAllByRole("article")).toHaveLength(2);
+    expect(authorSelect().value).toBe("");
+  });
+
+  it("shows an empty state for an author with no posts", async () => {
+    window.history.replaceState(null, "", "/posts?userId=3");
+    mockApi([Response.json(POSTS)]);
+    const user = userEvent.setup();
+
+    render(<PostsView />);
+
+    expect(await screen.findByRole("heading", { name: "No posts by Clementine Bauch" })).toBeDefined();
+    expect(screen.queryByRole("article")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Show all posts" }));
+    expect(window.location.search).toBe("");
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    // The button is gone, so the focus moves to the filter instead of the top of the page.
+    expect(document.activeElement).toBe(authorSelect());
   });
 
   it("shows an empty state when there are no posts", async () => {
-    mockFetch(Response.json([]));
+    mockApi([Response.json([])]);
 
     render(<PostsView />);
 
@@ -61,23 +191,23 @@ describe("PostsView", () => {
   });
 
   it("loads the posts again when the user reloads the empty state", async () => {
-    const fetchMock = mockFetch(Response.json([]), Response.json(POSTS));
+    const fetchMock = mockApi([Response.json([]), Response.json(POSTS)]);
     const user = userEvent.setup();
 
     render(<PostsView />);
     await user.click(await screen.findByRole("button", { name: "Reload" }));
 
     expect(await screen.findAllByRole("article")).toHaveLength(2);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(postRequests(fetchMock)).toBe(2);
   });
 
   it("shows the API error message when the request fails", async () => {
-    mockFetch(
+    mockApi([
       Response.json(
         { error: { code: "INTERNAL_ERROR", message: "Something went wrong. Please try again." } },
         { status: 500 },
       ),
-    );
+    ]);
 
     render(<PostsView />);
 
@@ -88,7 +218,7 @@ describe("PostsView", () => {
   });
 
   it("shows a generic error when a failed response has no error body", async () => {
-    mockFetch(new Response("<html>Bad gateway</html>", { status: 502 }));
+    mockApi([new Response("<html>Bad gateway</html>", { status: 502 })]);
 
     render(<PostsView />);
 
@@ -97,7 +227,7 @@ describe("PostsView", () => {
   });
 
   it("shows a connection error when the network fails", async () => {
-    mockFetch(new TypeError("Failed to fetch"));
+    mockApi([new TypeError("Failed to fetch")]);
 
     render(<PostsView />);
 
@@ -106,7 +236,7 @@ describe("PostsView", () => {
   });
 
   it("shows an error when the response is not a list of posts", async () => {
-    mockFetch(Response.json([{ id: 1, title: "No body or userId" }]));
+    mockApi([Response.json([{ id: 1, title: "No body or userId" }])]);
 
     render(<PostsView />);
 
@@ -116,7 +246,7 @@ describe("PostsView", () => {
   });
 
   it("loads the posts again when the user retries after an error", async () => {
-    const fetchMock = mockFetch(new TypeError("Failed to fetch"), Response.json(POSTS));
+    const fetchMock = mockApi([new TypeError("Failed to fetch"), Response.json(POSTS)]);
     const user = userEvent.setup();
 
     render(<PostsView />);
@@ -124,6 +254,6 @@ describe("PostsView", () => {
 
     expect(await screen.findAllByRole("article")).toHaveLength(2);
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(postRequests(fetchMock)).toBe(2);
   });
 });
