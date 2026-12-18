@@ -37,3 +37,9 @@ Details and limits are in [docs/ai-workflow.md](docs/ai-workflow.md).
 - **Route Handlers that the client calls with fetch.** A client-side fetch is what lets the UI keep data visible, retry and queue deletes offline.
 - **Deleting a post that does not exist returns 404 with `code: "NOT_FOUND"`, and the client counts it as deleted.** On a bad connection the response to an earlier attempt may have been lost.
 - **The `GET` handlers call `connection()`.** Without it, Next.js prerendered them at build time (better-sqlite3 is synchronous), so deletes never showed in production.
+
+## Posts page
+
+- **`/` redirects to `/posts` with a 307.** The app has one page, and a temporary redirect is not cached forever by browsers.
+- **The posts load in a `useEffect`, not with Suspense.** Suspense shows the fallback again on every refetch, which would hide loaded data on a bad connection.
+- **The client validates the API response with Zod.** A response with the wrong shape shows the error state instead of breaking a card.
