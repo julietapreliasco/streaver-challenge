@@ -14,6 +14,7 @@ The app lists posts from its own API (Next.js, Prisma and SQLite), filters them 
 - **Data:** Route Handlers (`GET /api/posts`, `GET /api/users`, `DELETE /api/posts/:id`) that the client calls with fetch. The `GET` handlers call `await connection()`: with Cache Components and the synchronous better-sqlite3 driver, the build prerendered them with build-time data.
 - **Filter:** a select with every author plus "All", synced with `?userId=`. It filters on the client over the full list, so it works offline with a single cache entry. The API has no `?userId=` (YAGNI).
 - **Filter URL:** `history.pushState` writes it and `useSearchParams` reads it, so filtering works offline (`router.push` calls the server). `PostsView` goes inside `<Suspense>`, which Cache Components requires.
+- **Post body:** the card clamps the body to 3 lines and offers "Show more" / "Show less" only when the text is cut. It works offline and needs no new route or endpoint.
 - **Users:** fetched apart from the posts and never block them. If they fail, the author shows as "User N".
 - **Pagination:** none, because the brief asks for all posts and there are 100. `Post.userId` has an index. To scale: cursor pagination and server-side filtering.
 - **Fields:** Post is stored whole (id, userId, title, body). User keeps only id, name, username and email.
@@ -96,6 +97,8 @@ Each ambiguity is logged in `assumptions.md` when it is resolved in code.
 | 5 | `feat/author-filter` | The select synced with `?userId=` (see the filter decisions), with back and forward. An invalid or unknown id is treated as "All". It fetches `/api/users` and the card shows the author name | Tests that the filter changes the list and the URL, that the initial URL applies the filter, the empty state per author, and that a users failure keeps the posts visible. Real back and forward are tested in the step 9 E2E |
 | 6 | `feat/delete-dialog` | Native `<dialog>` with `showModal()`, the error inside the dialog and Escape blocked during "Deleting…". After a delete, the focus moves to the next card's Delete button (the previous one for the last card, the filter when no card is left). jsdom has no `<dialog>`, so the tests stub `showModal` and `close`, and the E2E tests cover the real behavior | Tests for confirm, cancel, Escape, focus returning to the button, and the server error showing. A 404 with `NOT_FOUND` removes the card; a 404 without it shows an error |
 | 7 | `feat/resilient-fetch` | Resilience A: timeout and retries for GET, a timeout for DELETE, "Slow connection, still trying…" and an offline indicator | Tests with a fetch that fails or hangs: retries, time budget, and the dialog recovering after a hung DELETE |
+| 7.5 | `refactor/posts-view` | Split `PostsView` before step 8 adds to it: a `usePosts` hook (fetch state, reload, remove), the author and URL helpers in their own module, the status text as a pure function and a shared `StateBox` for the empty and error states. No behavior change | The existing component tests pass without changes. Unit tests for `parseUserId` and `listAuthors` |
+| 7.6 | `feat/expand-post` | "Show more" / "Show less" on the card body, shown only when the text is clamped, with `aria-expanded`. One line under the title that says what the page does, and more contrast on the delete icon | Tests: the button expands and collapses the body, and it does not appear when the text fits |
 | 8 | `feat/offline-outbox` | Resilience B, with the "Last updated" banner and Retry over the saved posts | Tests for each case of approach B: data stays visible when the GET fails, a refetch does not revive a pending post, two syncs never run at once, Undo, a corrupt cache is discarded, the snackbar |
 | 9 | `test/e2e` | Playwright (ask first) | `npm run test:e2e` green. Decide whether it runs in CI |
 | 10 | `docs/final-pass` | Accessibility, README with "how to test a bad connection", review `assumptions.md` and `docs/ai-workflow.md` (linked from the README), clean clone test and public repo | A fresh clone runs with the README alone and CI is green |
@@ -130,6 +133,7 @@ Optional: a minimal service worker for the app shell, only if there is time left
 - **Docker:** solves no current problem (the database is a SQLite file) and brings issues with native binaries and volumes.
 - **React Query or SWR:** they do not solve the persisted outbox or the rollback.
 - **Offline-first with a service worker (C):** the cache is hard to debug, Background Sync does not exist in Safari or Firefox, and it is overdesign.
+- **A post detail route (`/posts/[id]`) or an intercepted modal route:** they need a new endpoint and a new page with its own states, and navigating offline to a route that was not prefetched fails. Expanding the card solves the clamped text with none of that.
 - **Optimistic delete:** with the network down, the user must see that the delete did not complete.
 
 ---
