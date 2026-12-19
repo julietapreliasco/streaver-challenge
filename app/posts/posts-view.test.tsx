@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Post } from "@/lib/posts";
@@ -62,6 +62,32 @@ function postRequests(fetchMock: ReturnType<typeof mockApi>) {
   return fetchMock.mock.calls.filter(([input]) => input === "/api/posts").length;
 }
 
+function offline() {
+  return new TypeError("Failed to fetch");
+}
+
+function serverError() {
+  return Response.json(
+    { error: { code: "INTERNAL_ERROR", message: "Something went wrong. Please try again." } },
+    { status: 500 },
+  );
+}
+
+// A GET is tried three times, so a failure needs one reply per attempt.
+function threeTimes(reply: () => Reply) {
+  return [reply(), reply(), reply()];
+}
+
+// Fake timers that still move with real time, so findBy and waitFor keep working.
+function useRetryTimers() {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+}
+
+// Moves past the 1 s and 2 s waits between the GET attempts.
+async function skipRetryWaits() {
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+}
+
 function deleted() {
   return new Response(null, { status: 204 });
 }
@@ -98,6 +124,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -125,8 +152,8 @@ describe("PostsView", () => {
     expect(screen.getByText("Second body")).toBeDefined();
     expect(await within(cards[0]).findByText("Leanne Graham")).toBeDefined();
     expect(within(cards[1]).getByText("Ervin Howell")).toBeDefined();
-    expect(fetchMock).toHaveBeenCalledWith("/api/posts");
-    expect(fetchMock).toHaveBeenCalledWith("/api/users");
+    expect(fetchMock).toHaveBeenCalledWith("/api/posts", expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith("/api/users", expect.anything());
   });
 
   it("keeps the posts and the filter working when the users fail to load", async () => {
@@ -231,15 +258,27 @@ describe("PostsView", () => {
     expect(postRequests(fetchMock)).toBe(2);
   });
 
-  it("shows the API error message when the request fails", async () => {
-    mockApi([
-      Response.json(
-        { error: { code: "INTERNAL_ERROR", message: "Something went wrong. Please try again." } },
-        { status: 500 },
-      ),
-    ]);
+  it("says the connection is slow while it retries, then shows the posts", async () => {
+    useRetryTimers();
+    mockApi([offline(), Response.json(POSTS)]);
 
     render(<PostsView />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe("Slow connection, still trying…"),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    await skipRetryWaits();
+    expect(await screen.findAllByRole("article")).toHaveLength(2);
+    expect(screen.getByRole("status").textContent).toBe("2 posts");
+  });
+
+  it("shows the API error message when every attempt fails", async () => {
+    useRetryTimers();
+    mockApi(threeTimes(serverError));
+
+    render(<PostsView />);
+    await skipRetryWaits();
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Couldn't load posts");
@@ -248,18 +287,22 @@ describe("PostsView", () => {
   });
 
   it("shows a generic error when a failed response has no error body", async () => {
-    mockApi([new Response("<html>Bad gateway</html>", { status: 502 })]);
+    useRetryTimers();
+    mockApi(threeTimes(() => new Response("<html>Bad gateway</html>", { status: 502 })));
 
     render(<PostsView />);
+    await skipRetryWaits();
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Couldn't load the posts (HTTP 502).");
   });
 
   it("shows a connection error when the network fails", async () => {
-    mockApi([new TypeError("Failed to fetch")]);
+    useRetryTimers();
+    mockApi(threeTimes(offline));
 
     render(<PostsView />);
+    await skipRetryWaits();
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Can't reach the server.");
@@ -276,15 +319,38 @@ describe("PostsView", () => {
   });
 
   it("loads the posts again when the user retries after an error", async () => {
-    const fetchMock = mockApi([new TypeError("Failed to fetch"), Response.json(POSTS)]);
-    const user = userEvent.setup();
+    useRetryTimers();
+    const fetchMock = mockApi([...threeTimes(offline), Response.json(POSTS)]);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
     render(<PostsView />);
+    await skipRetryWaits();
     await user.click(await screen.findByRole("button", { name: "Retry" }));
 
     expect(await screen.findAllByRole("article")).toHaveLength(2);
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(postRequests(fetchMock)).toBe(2);
+    expect(postRequests(fetchMock)).toBe(4);
+  });
+
+  it("shows when the browser goes offline and back online", async () => {
+    mockApi([Response.json(POSTS)]);
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+
+    render(<PostsView />);
+    await screen.findAllByRole("article");
+    expect(screen.queryByText("You're offline")).toBeNull();
+
+    onLine.mockReturnValue(false);
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(screen.getByText("You're offline")).toBeDefined();
+
+    onLine.mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(screen.queryByText("You're offline")).toBeNull();
   });
 
   describe("deleting a post", () => {
@@ -309,7 +375,10 @@ describe("PostsView", () => {
       await screen.findAllByRole("article");
       await deletePostByTitle(user, "First post");
 
-      expect(fetchMock).toHaveBeenCalledWith("/api/posts/1", { method: "DELETE" });
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/posts/1",
+        expect.objectContaining({ method: "DELETE" }),
+      );
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.queryByRole("heading", { name: "First post" })).toBeNull();
       expect(screen.getAllByRole("article")).toHaveLength(1);
