@@ -17,8 +17,9 @@ export function listAuthors(authorIds: number[], users: User[]): Author[] {
     .map((id) => ({ id, name: names.get(id) ?? `User ${id}` }));
 }
 
-// pushState changes the URL without a request to the server, so filtering works offline.
-// Next.js syncs it with useSearchParams, and back and forward restore the filter.
+// The one helper here with a side effect: it writes to window.history, so it runs only in the
+// browser. pushState changes the URL without a request to the server, so filtering works
+// offline. Next.js syncs it with useSearchParams, and back and forward restore the filter.
 export function showAuthor(userId: number | null) {
   const params = new URLSearchParams(window.location.search);
   if (userId === null) {

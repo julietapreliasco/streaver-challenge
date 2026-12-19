@@ -7,9 +7,10 @@ const TONES = {
 
 type StateBoxProps = {
   tone: keyof typeof TONES;
-  title: ReactNode;
-  // The explanation under the title.
-  children: ReactNode;
+  title: string;
+  // The explanation under the title. Plain text: it renders inside a <p>, where a block
+  // element would be invalid HTML.
+  children: string;
   // The way out of the state, such as Retry.
   action: ReactNode;
 };
