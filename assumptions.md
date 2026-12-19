@@ -43,6 +43,7 @@ Details and limits are in [docs/ai-workflow.md](docs/ai-workflow.md).
 - **`/` redirects to `/posts` with a 307.** The app has one page, and a temporary redirect is not cached forever by browsers.
 - **The posts load in a `useEffect`, not with Suspense.** Suspense shows the fallback again on every refetch, which would hide loaded data on a bad connection.
 - **The client validates the API response with Zod.** A response with the wrong shape shows the error state instead of breaking a card.
+- **The card body expands in place, with no detail route.** The body is clamped to 3 lines, and "Show more" appears only when the text is cut. It works offline and needs no new endpoint; a `/posts/[id]` route would fail offline when it was not prefetched.
 
 ## Author filter
 
