@@ -1,58 +1,32 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { fetchPosts, type Post } from "@/lib/posts";
-import { fetchUsers, type User } from "@/lib/users";
-import { AuthorFilter, type Author } from "./author-filter";
+import { useRef, useState, type ReactNode } from "react";
+import type { Post } from "@/lib/posts";
+import { AuthorFilter } from "./author-filter";
+import { listAuthors, parseUserId, showAuthor } from "./authors";
 import { Button } from "./button";
 import { DeleteDialog } from "./delete-dialog";
 import { PostCard, SkeletonCard } from "./post-card";
+import { StateBox } from "./state-box";
 import { useOnline } from "./use-online";
-
-type State =
-  // slow is set once the first attempt fails and the request is retried.
-  | { status: "loading"; slow: boolean }
-  | { status: "error"; message: string }
-  // authorIds comes from the posts as loaded, so an author stays in the filter after a
-  // delete removes their last post, even when the users failed to load.
-  | { status: "success"; posts: Post[]; authorIds: number[] };
+import { usePosts, type PostsState } from "./use-posts";
 
 const SKELETON_CARDS = 6;
 
 const LIST = "grid items-start gap-4 md:grid-cols-2 md:gap-6 lg:grid-cols-3";
-const STATE_BOX =
-  "flex flex-col items-center gap-3 rounded-2xl bg-surface px-8 py-[72px] text-center";
 
-// A positive integer, or null for "All". Anything else in the URL is ignored.
-function parseUserId(value: string | null) {
-  return value !== null && /^[1-9]\d*$/.test(value) ? Number(value) : null;
-}
-
-// Every author with posts when the list loaded, or in the users list. Without the users,
-// the name is "User N", so the filter works with the posts alone.
-function listAuthors(authorIds: number[], users: User[]): Author[] {
-  const names = new Map(users.map((user) => [user.id, user.name]));
-  const ids = new Set([...names.keys(), ...authorIds]);
-  return [...ids]
-    .sort((a, b) => a - b)
-    .map((id) => ({ id, name: names.get(id) ?? `User ${id}` }));
-}
-
-// pushState changes the URL without a request to the server, so filtering works offline.
-// Next.js syncs it with useSearchParams, and back and forward restore the filter.
-function showAuthor(userId: number | null) {
-  const params = new URLSearchParams(window.location.search);
-  if (userId === null) {
-    params.delete("userId");
-  } else {
-    params.set("userId", String(userId));
+// The status line under the title, announced to screen readers on every change.
+// filtered means an author is selected, so the count reads "3 of 100 posts".
+function statusText(state: PostsState, visibleCount: number, filtered: boolean) {
+  if (state.status === "loading") {
+    return state.slow ? "Slow connection, still trying…" : "Loading posts…";
   }
-  const query = params.toString();
-  window.history.pushState(null, "", query ? `?${query}` : window.location.pathname);
+  if (state.status === "error") return "Posts unavailable";
+  const total = state.posts.length;
+  if (filtered) return `${visibleCount} of ${total} ${total === 1 ? "post" : "posts"}`;
+  return total === 1 ? "1 post" : `${total} posts`;
 }
-
-const LOADING: State = { status: "loading", slow: false };
 
 function Header({ status, filter }: { status: string; filter: ReactNode }) {
   const online = useOnline();
@@ -104,51 +78,12 @@ export function PostsViewFallback() {
 }
 
 export function PostsView() {
-  const [state, setState] = useState<State>(LOADING);
-  // The users only add names. They never block the posts.
-  const [users, setUsers] = useState<User[]>([]);
-  // Bumped by Retry and Reload to run the effect again.
-  const [attempt, setAttempt] = useState(0);
+  const { state, users, reload, removePost } = usePosts();
   // The post whose delete is being confirmed. The dialog is mounted only while it is set.
   const [deleteTarget, setDeleteTarget] = useState<Post | null>(null);
   const filterRef = useRef<HTMLSelectElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const requestedUserId = parseUserId(useSearchParams().get("userId"));
-
-  useEffect(() => {
-    // Aborted on unmount or when a newer request starts: the request and its retries stop,
-    // and a late response is ignored.
-    const controller = new AbortController();
-    const { signal } = controller;
-    // The status line says the connection is slow, so the user does not reload the page
-    // and throw away the request that is still trying.
-    function showSlow() {
-      if (signal.aborted) return;
-      setState((current) => (current.status === "loading" ? { ...current, slow: true } : current));
-    }
-    fetchPosts({ signal, onRetry: showSlow }).then((result) => {
-      if (signal.aborted) return;
-      setState(
-        result.ok
-          ? {
-              status: "success",
-              posts: result.data,
-              authorIds: result.data.map((post) => post.userId),
-            }
-          : { status: "error", message: result.message },
-      );
-    });
-    // A failure keeps the names already loaded, or the "User N" fallback.
-    fetchUsers({ signal }).then((result) => {
-      if (!signal.aborted && result.ok) setUsers(result.data);
-    });
-    return () => controller.abort();
-  }, [attempt]);
-
-  function reload() {
-    setState(LOADING);
-    setAttempt((current) => current + 1);
-  }
 
   // The button disappears with the empty state, so the focus moves to the filter
   // instead of falling back to the top of the page.
@@ -182,29 +117,14 @@ export function PostsView() {
     const neighbor = index === -1 ? undefined : (visiblePosts[index + 1] ?? visiblePosts[index - 1]);
     const nextFocus = neighbor ? deleteButton(neighbor.id) : filterRef.current;
     nextFocus?.focus();
-    setState((current) =>
-      current.status === "success"
-        ? { ...current, posts: current.posts.filter((post) => post.id !== deleted.id) }
-        : current,
-    );
+    removePost(deleted.id);
     setDeleteTarget(null);
-  }
-
-  let status: string;
-  if (state.status === "loading") {
-    status = state.slow ? "Slow connection, still trying…" : "Loading posts…";
-  } else if (state.status === "error") {
-    status = "Posts unavailable";
-  } else if (selected) {
-    status = `${visiblePosts.length} of ${posts.length} ${posts.length === 1 ? "post" : "posts"}`;
-  } else {
-    status = posts.length === 1 ? "1 post" : `${posts.length} posts`;
   }
 
   return (
     <>
       <Header
-        status={status}
+        status={statusText(state, visiblePosts.length, selected !== null)}
         filter={
           <AuthorFilter
             authors={authors}
@@ -219,38 +139,37 @@ export function PostsView() {
       {state.status === "loading" && <SkeletonList />}
 
       {state.status === "error" && (
-        <div role="alert" className={`${STATE_BOX} border-2 border-accent-pink`}>
-          <span className="rounded-full bg-accent-pink px-2.5 py-1 text-xs font-bold">Error</span>
-          <h2 className="font-pixel text-[28px] font-bold">Couldn&apos;t load posts</h2>
-          <p className="max-w-[440px] text-base leading-normal text-muted">{state.message}</p>
-          <Button onClick={reload} className="mt-2">
-            Retry
-          </Button>
-        </div>
+        <StateBox tone="error" title="Couldn't load posts" action={<Button onClick={reload}>Retry</Button>}>
+          {state.message}
+        </StateBox>
       )}
 
       {state.status === "success" && visiblePosts.length === 0 && selected && (
-        <div className={`${STATE_BOX} border-[1.5px] border-dashed border-border`}>
-          <h2 className="font-pixel text-[28px] font-bold">No posts by {selected.name}</h2>
-          <p className="max-w-[440px] text-base leading-normal text-muted">
-            This author has no posts right now.
-          </p>
-          <Button variant="secondary" onClick={showAllPosts} className="mt-2">
-            Show all posts
-          </Button>
-        </div>
+        <StateBox
+          tone="empty"
+          title={`No posts by ${selected.name}`}
+          action={
+            <Button variant="secondary" onClick={showAllPosts}>
+              Show all posts
+            </Button>
+          }
+        >
+          This author has no posts right now.
+        </StateBox>
       )}
 
       {state.status === "success" && visiblePosts.length === 0 && !selected && (
-        <div className={`${STATE_BOX} border-[1.5px] border-dashed border-border`}>
-          <h2 className="font-pixel text-[28px] font-bold">No posts yet</h2>
-          <p className="max-w-[440px] text-base leading-normal text-muted">
-            There are no posts to show right now. New posts will appear here.
-          </p>
-          <Button variant="secondary" onClick={reload} className="mt-2">
-            Reload
-          </Button>
-        </div>
+        <StateBox
+          tone="empty"
+          title="No posts yet"
+          action={
+            <Button variant="secondary" onClick={reload}>
+              Reload
+            </Button>
+          }
+        >
+          There are no posts to show right now. New posts will appear here.
+        </StateBox>
       )}
 
       {state.status === "success" && visiblePosts.length > 0 && (

@@ -1,6 +1,5 @@
 import type { Ref } from "react";
-
-export type Author = { id: number; name: string };
+import type { Author } from "./authors";
 
 type AuthorFilterProps = {
   authors: Author[];
