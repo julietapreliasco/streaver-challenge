@@ -9,6 +9,11 @@ export const UserSchema = z.object({
 
 export type User = z.infer<typeof UserSchema>;
 
+export const UserListSchema = z.array(UserSchema);
+
+// The localStorage key of the last list of users, so the names show offline too.
+export const USERS_CACHE_KEY = "streaver:users";
+
 export function fetchUsers(options?: FetchOptions) {
-  return fetchJson("/api/users", z.array(UserSchema), "users", options);
+  return fetchJson("/api/users", UserListSchema, "users", options);
 }

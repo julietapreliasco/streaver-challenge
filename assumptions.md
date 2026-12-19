@@ -59,3 +59,5 @@ Details and limits are in [docs/ai-workflow.md](docs/ai-workflow.md).
 
 - **A GET retries a network error, a timeout or a 5xx, up to three attempts within 20 s.** A bad connection often hangs or drops a request; a 4xx would fail the same way again.
 - **A delete is a single attempt with a timeout, and the user chooses whether to try again.** The user is waiting in the dialog; retrying is safe because a 404 with `NOT_FOUND` counts as deleted.
+- **The last posts and users are saved in `localStorage` and shown at once, while the posts are fetched again.** On a bad connection the user reads right away instead of waiting up to 20 s; the status says "Updating…", and if the request fails the posts stay with "Last updated" and Retry. The trade-off: a post deleted by someone else shows for a few seconds.
+- **A cached value that fails validation is discarded.** A corrupt entry, or one saved by an older version of the app, must never break the page; it only costs one load from the server.

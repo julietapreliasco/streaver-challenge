@@ -19,12 +19,12 @@ The app lists posts from its own API (Next.js, Prisma and SQLite), filters them 
 - **Pagination:** none, because the brief asks for all posts and there are 100. `Post.userId` has an index. To scale: cursor pagination and server-side filtering.
 - **Fields:** Post is stored whole (id, userId, title, body). User keeps only id, name, username and email.
 - **Seed:** reads a committed JSON snapshot (`prisma/data/*.json`), validated with Zod, and is idempotent. `db:reset` restores the data.
-- **Errors:** a persistent inline banner with Retry and "Last updated" for loading, an error inside the dialog for a direct delete, and a hand-made accessible snackbar for outbox results.
+- **Errors:** a persistent inline banner with Retry and "Last updated" for loading, an error inside the dialog for a direct delete, and a hand-made accessible snackbar for every delete result outside the dialog: a confirmed delete, a queued delete and the outbox sync results.
 - **Runtime:** local only, no deploy, no Docker. A minimal CI with lint, typecheck, test and build.
 
 **Unstable connections: approach B (A first, then B)**
 - **A:** GET with an 8 s timeout, 2 retries (1 s and 2 s backoff) and a total budget of about 20 s. DELETE with a single attempt and a timeout. While retrying, the status reads "Slow connection, still trying…", with no attempt number. Loaded data stays visible. The online/offline indicator is informative only.
-- **B:** a `localStorage` cache, versioned and validated with Zod (discarded if it fails validation), plus a delete outbox.
+- **B:** a `localStorage` cache of the posts and users, versioned and validated with Zod (discarded if it fails validation), plus a delete outbox. The cache shows at once and the posts are fetched again behind it (stale-while-revalidate). The cache and the queue are pure modules in `lib/`, used by one hook, so they are tested without React.
 - **A card never disappears until the server confirms the delete.**
   - Online: the dialog shows "Deleting…" and the card goes away on a 204.
   - No network or timeout: the card shows "Pending deletion · will sync when online" with Undo. Undo is disabled while the request is in flight.
