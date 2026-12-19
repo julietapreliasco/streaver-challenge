@@ -29,7 +29,7 @@ if (typeof HTMLDialogElement !== "undefined" && !HTMLDialogElement.prototype.sho
 
 // jsdom has no ResizeObserver and no layout. The stub reports once on observe, as a browser
 // does, so a component measures on mount. Tests set scrollHeight and clientHeight to choose
-// the result; resizing is covered by the E2E tests.
+// the result: real layout and resizing are not tested here.
 if (typeof window !== "undefined" && typeof window.ResizeObserver === "undefined") {
   class ResizeObserverStub {
     constructor(private readonly callback: ResizeObserverCallback) {}

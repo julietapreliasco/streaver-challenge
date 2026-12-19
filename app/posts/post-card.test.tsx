@@ -32,18 +32,18 @@ describe("PostCard", () => {
     bodyHeights({ scroll: 120, client: 63 });
     renderCard();
 
-    const button = screen.getByRole("button", { name: "Show more" });
+    const button = screen.getByRole("button", { name: "Show more: A post" });
     expect(button.getAttribute("aria-expanded")).toBe("false");
     const body = document.getElementById(button.getAttribute("aria-controls") ?? "");
     expect(body?.textContent).toBe(POST.body);
 
     await user.click(button);
     expect(button.getAttribute("aria-expanded")).toBe("true");
-    expect(button.textContent).toBe("Show less");
+    expect(button.textContent).toBe("Show less: A post");
 
     await user.click(button);
     expect(button.getAttribute("aria-expanded")).toBe("false");
-    expect(button.textContent).toBe("Show more");
+    expect(button.textContent).toBe("Show more: A post");
   });
 
   it("shows no button when the body fits", () => {

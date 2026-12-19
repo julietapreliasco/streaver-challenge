@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { Post } from "@/lib/posts";
 
 const CARD = "flex flex-col gap-3 rounded-xl border border-border bg-surface p-6";
@@ -36,11 +36,14 @@ export function PostCard({ post, authorName, onDelete }: PostCardProps) {
   const bodyId = useId();
 
   // Measured while collapsed, again whenever the card changes size (a rotated phone, a
-  // different number of columns). Not while expanded, so "Show less" stays.
-  useEffect(() => {
+  // different number of columns). Not while expanded, so "Show less" stays. A layout effect
+  // measures before the first paint, so a clamped card never grows a frame later.
+  useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body || expanded) return;
-    const observer = new ResizeObserver(() => setClamped(body.scrollHeight > body.clientHeight));
+    const measure = () => setClamped(body.scrollHeight > body.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(body);
     return () => observer.disconnect();
   }, [expanded]);
@@ -86,6 +89,9 @@ export function PostCard({ post, authorName, onDelete }: PostCardProps) {
           className="self-start rounded text-sm font-bold underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
           {expanded ? "Show less" : "Show more"}
+          {/* Names the post, like the Delete button, so a screen reader does not hear 100
+              identical buttons. */}
+          <span className="sr-only">: {post.title}</span>
         </button>
       )}
     </article>
