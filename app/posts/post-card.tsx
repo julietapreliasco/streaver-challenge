@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef, useState } from "react";
 import type { Post } from "@/lib/posts";
 
 const CARD = "flex flex-col gap-3 rounded-xl border border-border bg-surface p-6";
@@ -28,6 +29,22 @@ function TrashIcon() {
 type PostCardProps = { post: Post; authorName: string; onDelete: (post: Post) => void };
 
 export function PostCard({ post, authorName, onDelete }: PostCardProps) {
+  const [expanded, setExpanded] = useState(false);
+  // Whether the collapsed body is cut by the 3-line clamp. A body that fits gets no button.
+  const [clamped, setClamped] = useState(false);
+  const bodyRef = useRef<HTMLParagraphElement>(null);
+  const bodyId = useId();
+
+  // Measured while collapsed, again whenever the card changes size (a rotated phone, a
+  // different number of columns). Not while expanded, so "Show less" stays.
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body || expanded) return;
+    const observer = new ResizeObserver(() => setClamped(body.scrollHeight > body.clientHeight));
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [expanded]);
+
   return (
     <article className={CARD}>
       <div className="flex items-center justify-between gap-3">
@@ -52,7 +69,25 @@ export function PostCard({ post, authorName, onDelete }: PostCardProps) {
         </div>
       </div>
       <h2 className="text-lg leading-[1.3] font-bold break-words">{post.title}</h2>
-      <p className="line-clamp-3 text-sm leading-normal break-words text-muted">{post.body}</p>
+      {/* The clamp is CSS only, so a screen reader reads the whole body either way. */}
+      <p
+        ref={bodyRef}
+        id={bodyId}
+        className={`text-sm leading-normal break-words text-muted ${expanded ? "" : "line-clamp-3"}`}
+      >
+        {post.body}
+      </p>
+      {clamped && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={bodyId}
+          onClick={() => setExpanded((current) => !current)}
+          className="self-start rounded text-sm font-bold underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+        >
+          {expanded ? "Show less" : "Show more"}
+        </button>
+      )}
     </article>
   );
 }
