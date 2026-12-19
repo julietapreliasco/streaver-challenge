@@ -1,31 +1,21 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { fetchPosts, type Post } from "@/lib/posts";
-import { fetchUsers, type User } from "@/lib/users";
+import { useRef, useState, type ReactNode } from "react";
+import type { Post } from "@/lib/posts";
 import { AuthorFilter } from "./author-filter";
 import { listAuthors, parseUserId, showAuthor } from "./authors";
 import { Button } from "./button";
 import { DeleteDialog } from "./delete-dialog";
 import { PostCard, SkeletonCard } from "./post-card";
 import { useOnline } from "./use-online";
-
-type State =
-  // slow is set once the first attempt fails and the request is retried.
-  | { status: "loading"; slow: boolean }
-  | { status: "error"; message: string }
-  // authorIds comes from the posts as loaded, so an author stays in the filter after a
-  // delete removes their last post, even when the users failed to load.
-  | { status: "success"; posts: Post[]; authorIds: number[] };
+import { usePosts } from "./use-posts";
 
 const SKELETON_CARDS = 6;
 
 const LIST = "grid items-start gap-4 md:grid-cols-2 md:gap-6 lg:grid-cols-3";
 const STATE_BOX =
   "flex flex-col items-center gap-3 rounded-2xl bg-surface px-8 py-[72px] text-center";
-
-const LOADING: State = { status: "loading", slow: false };
 
 function Header({ status, filter }: { status: string; filter: ReactNode }) {
   const online = useOnline();
@@ -77,51 +67,12 @@ export function PostsViewFallback() {
 }
 
 export function PostsView() {
-  const [state, setState] = useState<State>(LOADING);
-  // The users only add names. They never block the posts.
-  const [users, setUsers] = useState<User[]>([]);
-  // Bumped by Retry and Reload to run the effect again.
-  const [attempt, setAttempt] = useState(0);
+  const { state, users, reload, removePost } = usePosts();
   // The post whose delete is being confirmed. The dialog is mounted only while it is set.
   const [deleteTarget, setDeleteTarget] = useState<Post | null>(null);
   const filterRef = useRef<HTMLSelectElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const requestedUserId = parseUserId(useSearchParams().get("userId"));
-
-  useEffect(() => {
-    // Aborted on unmount or when a newer request starts: the request and its retries stop,
-    // and a late response is ignored.
-    const controller = new AbortController();
-    const { signal } = controller;
-    // The status line says the connection is slow, so the user does not reload the page
-    // and throw away the request that is still trying.
-    function showSlow() {
-      if (signal.aborted) return;
-      setState((current) => (current.status === "loading" ? { ...current, slow: true } : current));
-    }
-    fetchPosts({ signal, onRetry: showSlow }).then((result) => {
-      if (signal.aborted) return;
-      setState(
-        result.ok
-          ? {
-              status: "success",
-              posts: result.data,
-              authorIds: result.data.map((post) => post.userId),
-            }
-          : { status: "error", message: result.message },
-      );
-    });
-    // A failure keeps the names already loaded, or the "User N" fallback.
-    fetchUsers({ signal }).then((result) => {
-      if (!signal.aborted && result.ok) setUsers(result.data);
-    });
-    return () => controller.abort();
-  }, [attempt]);
-
-  function reload() {
-    setState(LOADING);
-    setAttempt((current) => current + 1);
-  }
 
   // The button disappears with the empty state, so the focus moves to the filter
   // instead of falling back to the top of the page.
@@ -155,11 +106,7 @@ export function PostsView() {
     const neighbor = index === -1 ? undefined : (visiblePosts[index + 1] ?? visiblePosts[index - 1]);
     const nextFocus = neighbor ? deleteButton(neighbor.id) : filterRef.current;
     nextFocus?.focus();
-    setState((current) =>
-      current.status === "success"
-        ? { ...current, posts: current.posts.filter((post) => post.id !== deleted.id) }
-        : current,
-    );
+    removePost(deleted.id);
     setDeleteTarget(null);
   }
 
