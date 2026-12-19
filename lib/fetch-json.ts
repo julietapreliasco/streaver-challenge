@@ -1,8 +1,10 @@
 import { z } from "zod";
 
-const ApiErrorSchema = z.object({
+export const ApiErrorSchema = z.object({
   error: z.object({ code: z.string(), message: z.string() }),
 });
+
+export const CONNECTION_ERROR = "Can't reach the server. Check your connection and try again.";
 
 export type FetchResult<T> = { ok: true; data: T } | { ok: false; message: string };
 
@@ -18,7 +20,7 @@ export async function fetchJson<T>(
   try {
     response = await fetch(url);
   } catch {
-    return { ok: false, message: "Can't reach the server. Check your connection and try again." };
+    return { ok: false, message: CONNECTION_ERROR };
   }
 
   const body: unknown = await response.json().catch(() => null);

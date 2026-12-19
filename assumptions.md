@@ -49,3 +49,7 @@ Details and limits are in [docs/ai-workflow.md](docs/ai-workflow.md).
 - **The filter changes the URL with `history.pushState`, not `router.push`.** `router.push` asks the server for the page, so filtering would fail offline; `pushState` needs no network, and back and forward still work.
 - **The posts do not wait for the users.** The brief asks to list the posts and filter them by `userId`, and the posts alone cover both. If `/api/users` fails, the author shows as "User N".
 - **An invalid or unknown `userId` shows all posts.** A broken link still shows the posts instead of an empty page.
+
+## Post deletion
+
+- **A deleted post is removed from the loaded list, without fetching the list again.** On a bad connection a second request could fail and hide the posts.
