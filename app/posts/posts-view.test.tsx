@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Post } from "@/lib/posts";
@@ -37,11 +37,19 @@ const USERS: User[] = [
 
 type Reply = Response | Error;
 
-// Answers /api/posts with the given replies in order, and /api/users with a fresh reply each time.
-function mockApi(posts: Reply[], users: () => Reply = () => Response.json(USERS)) {
+// Answers /api/posts and the DELETE requests with the given replies in order, and /api/users
+// with a fresh reply each time.
+function mockApi(
+  posts: Reply[],
+  users: () => Reply = () => Response.json(USERS),
+  deletes: Reply[] = [],
+) {
   const queue = [...posts];
-  const fetchMock = vi.fn<typeof fetch>(async (input) => {
-    const reply = input === "/api/users" ? users() : queue.shift();
+  const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+    let reply: Reply | undefined;
+    if (init?.method === "DELETE") reply = deletes.shift();
+    else if (input === "/api/users") reply = users();
+    else reply = queue.shift();
     if (reply === undefined) throw new Error(`Unexpected request to ${String(input)}`);
     if (reply instanceof Error) throw reply;
     return reply;
@@ -52,6 +60,28 @@ function mockApi(posts: Reply[], users: () => Reply = () => Response.json(USERS)
 
 function postRequests(fetchMock: ReturnType<typeof mockApi>) {
   return fetchMock.mock.calls.filter(([input]) => input === "/api/posts").length;
+}
+
+function deleted() {
+  return new Response(null, { status: 204 });
+}
+
+function deleteButton(title: string) {
+  return screen.getByRole("button", { name: `Delete post: ${title}` });
+}
+
+// Confirms the delete and waits for the request to finish, whatever its result.
+async function deletePostByTitle(user: ReturnType<typeof userEvent.setup>, title: string) {
+  await user.click(deleteButton(title));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Deleting…" })).toBeNull());
+}
+
+// What a browser does on Escape: keydown, then a cancelable cancel event, then close.
+function pressEscape(dialog: HTMLDialogElement) {
+  if (!fireEvent.keyDown(document.activeElement ?? dialog, { key: "Escape" })) return;
+  if (!fireEvent(dialog, new Event("cancel", { cancelable: true }))) return;
+  dialog.close();
 }
 
 function authorSelect() {
@@ -255,5 +285,108 @@ describe("PostsView", () => {
     expect(await screen.findAllByRole("article")).toHaveLength(2);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(postRequests(fetchMock)).toBe(2);
+  });
+
+  describe("deleting a post", () => {
+    it("keeps the author filter after deleting their last post when the users failed to load", async () => {
+      window.history.replaceState(null, "", "/posts?userId=2");
+      mockApi([Response.json(POSTS)], () => new TypeError("Failed to fetch"), [deleted()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await screen.findAllByRole("article");
+      await deletePostByTitle(user, "Second post");
+
+      expect(await screen.findByRole("heading", { name: "No posts by User 2" })).toBeDefined();
+      expect(authorSelect().value).toBe("2");
+    });
+
+    it("removes the card after the server confirms and moves the focus to the next card", async () => {
+      const fetchMock = mockApi([Response.json(POSTS)], undefined, [deleted()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await screen.findAllByRole("article");
+      await deletePostByTitle(user, "First post");
+
+      expect(fetchMock).toHaveBeenCalledWith("/api/posts/1", { method: "DELETE" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("heading", { name: "First post" })).toBeNull();
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+      expect(screen.getByRole("status").textContent).toBe("1 post");
+      expect(document.activeElement).toBe(deleteButton("Second post"));
+    });
+
+    it("moves the focus to the previous card after deleting the last one", async () => {
+      mockApi([Response.json(POSTS)], undefined, [deleted()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await screen.findAllByRole("article");
+      await deletePostByTitle(user, "Second post");
+
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+      expect(document.activeElement).toBe(deleteButton("First post"));
+    });
+
+    it("keeps the card and returns the focus to its button when the user cancels", async () => {
+      const fetchMock = mockApi([Response.json(POSTS)]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await screen.findAllByRole("article");
+      await user.click(deleteButton("First post"));
+      await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getAllByRole("article")).toHaveLength(2);
+      expect(document.activeElement).toBe(deleteButton("First post"));
+      expect(fetchMock).not.toHaveBeenCalledWith("/api/posts/1", expect.anything());
+    });
+
+    it("returns the focus to the card's button when the user presses Escape", async () => {
+      mockApi([Response.json(POSTS)]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await screen.findAllByRole("article");
+      await user.click(deleteButton("Second post"));
+      pressEscape(screen.getByRole<HTMLDialogElement>("dialog"));
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(deleteButton("Second post"));
+    });
+
+    it("keeps the card when the delete fails", async () => {
+      mockApi([Response.json(POSTS)], undefined, [
+        Response.json(
+          { error: { code: "INTERNAL_ERROR", message: "Something went wrong. Please try again." } },
+          { status: 500 },
+        ),
+      ]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await screen.findAllByRole("article");
+      await deletePostByTitle(user, "First post");
+
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByRole("alert").textContent).toContain("Something went wrong.");
+      expect(screen.getAllByRole("article")).toHaveLength(2);
+    });
+
+    it("shows the author's empty state and focuses the filter after deleting their last post", async () => {
+      window.history.replaceState(null, "", "/posts?userId=2");
+      mockApi([Response.json(POSTS)], undefined, [deleted()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await screen.findByRole("option", { name: "Ervin Howell" });
+      await deletePostByTitle(user, "Second post");
+
+      expect(screen.getByRole("heading", { name: "No posts by Ervin Howell" })).toBeDefined();
+      expect(screen.getByRole("status").textContent).toBe("0 of 1 post");
+      expect(document.activeElement).toBe(authorSelect());
+    });
   });
 });
