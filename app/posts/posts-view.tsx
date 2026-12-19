@@ -4,7 +4,8 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { fetchPosts, type Post } from "@/lib/posts";
 import { fetchUsers, type User } from "@/lib/users";
-import { AuthorFilter, type Author } from "./author-filter";
+import { AuthorFilter } from "./author-filter";
+import { listAuthors, parseUserId, showAuthor } from "./authors";
 import { Button } from "./button";
 import { DeleteDialog } from "./delete-dialog";
 import { PostCard, SkeletonCard } from "./post-card";
@@ -23,34 +24,6 @@ const SKELETON_CARDS = 6;
 const LIST = "grid items-start gap-4 md:grid-cols-2 md:gap-6 lg:grid-cols-3";
 const STATE_BOX =
   "flex flex-col items-center gap-3 rounded-2xl bg-surface px-8 py-[72px] text-center";
-
-// A positive integer, or null for "All". Anything else in the URL is ignored.
-function parseUserId(value: string | null) {
-  return value !== null && /^[1-9]\d*$/.test(value) ? Number(value) : null;
-}
-
-// Every author with posts when the list loaded, or in the users list. Without the users,
-// the name is "User N", so the filter works with the posts alone.
-function listAuthors(authorIds: number[], users: User[]): Author[] {
-  const names = new Map(users.map((user) => [user.id, user.name]));
-  const ids = new Set([...names.keys(), ...authorIds]);
-  return [...ids]
-    .sort((a, b) => a - b)
-    .map((id) => ({ id, name: names.get(id) ?? `User ${id}` }));
-}
-
-// pushState changes the URL without a request to the server, so filtering works offline.
-// Next.js syncs it with useSearchParams, and back and forward restore the filter.
-function showAuthor(userId: number | null) {
-  const params = new URLSearchParams(window.location.search);
-  if (userId === null) {
-    params.delete("userId");
-  } else {
-    params.set("userId", String(userId));
-  }
-  const query = params.toString();
-  window.history.pushState(null, "", query ? `?${query}` : window.location.pathname);
-}
 
 const LOADING: State = { status: "loading", slow: false };
 
