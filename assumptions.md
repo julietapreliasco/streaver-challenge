@@ -53,3 +53,8 @@ Details and limits are in [docs/ai-workflow.md](docs/ai-workflow.md).
 ## Post deletion
 
 - **A deleted post is removed from the loaded list, without fetching the list again.** On a bad connection a second request could fail and hide the posts.
+
+## Unstable connections
+
+- **A GET retries a network error, a timeout or a 5xx, up to three attempts within 20 s.** A bad connection often hangs or drops a request; a 4xx would fail the same way again.
+- **A delete is a single attempt with a timeout, and the user chooses whether to try again.** The user is waiting in the dialog; retrying is safe because a 404 with `NOT_FOUND` counts as deleted.

@@ -8,9 +8,11 @@ import { AuthorFilter, type Author } from "./author-filter";
 import { Button } from "./button";
 import { DeleteDialog } from "./delete-dialog";
 import { PostCard, SkeletonCard } from "./post-card";
+import { useOnline } from "./use-online";
 
 type State =
-  | { status: "loading" }
+  // slow is set once the first attempt fails and the request is retried.
+  | { status: "loading"; slow: boolean }
   | { status: "error"; message: string }
   // authorIds comes from the posts as loaded, so an author stays in the filter after a
   // delete removes their last post, even when the users failed to load.
@@ -50,11 +52,24 @@ function showAuthor(userId: number | null) {
   window.history.pushState(null, "", query ? `?${query}` : window.location.pathname);
 }
 
+const LOADING: State = { status: "loading", slow: false };
+
 function Header({ status, filter }: { status: string; filter: ReactNode }) {
+  const online = useOnline();
   return (
     <header className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
       <div className="flex flex-col gap-2">
-        <p className="text-xs font-bold tracking-[0.06em] text-muted">STREAVER CHALLENGE</p>
+        <div className="flex items-center gap-3">
+          <p className="text-xs font-bold tracking-[0.06em] text-muted">STREAVER CHALLENGE</p>
+          {/* Always in the page, so screen readers announce the badge when it appears. */}
+          <span aria-live="polite">
+            {!online && (
+              <span className="rounded-full bg-accent-pink px-2.5 py-1 text-xs font-bold">
+                You&apos;re offline
+              </span>
+            )}
+          </span>
+        </div>
         <h1 className="font-pixel text-4xl leading-[1.1] font-bold md:text-[44px]">Posts</h1>
         {/* Announces each change of state to screen readers. */}
         <p role="status" className="text-base text-muted">
@@ -89,7 +104,7 @@ export function PostsViewFallback() {
 }
 
 export function PostsView() {
-  const [state, setState] = useState<State>({ status: "loading" });
+  const [state, setState] = useState<State>(LOADING);
   // The users only add names. They never block the posts.
   const [users, setUsers] = useState<User[]>([]);
   // Bumped by Retry and Reload to run the effect again.
@@ -101,10 +116,18 @@ export function PostsView() {
   const requestedUserId = parseUserId(useSearchParams().get("userId"));
 
   useEffect(() => {
-    // Ignores a response that arrives after unmount or after a newer request started.
-    let ignore = false;
-    fetchPosts().then((result) => {
-      if (ignore) return;
+    // Aborted on unmount or when a newer request starts: the request and its retries stop,
+    // and a late response is ignored.
+    const controller = new AbortController();
+    const { signal } = controller;
+    // The status line says the connection is slow, so the user does not reload the page
+    // and throw away the request that is still trying.
+    function showSlow() {
+      if (signal.aborted) return;
+      setState((current) => (current.status === "loading" ? { ...current, slow: true } : current));
+    }
+    fetchPosts({ signal, onRetry: showSlow }).then((result) => {
+      if (signal.aborted) return;
       setState(
         result.ok
           ? {
@@ -116,16 +139,14 @@ export function PostsView() {
       );
     });
     // A failure keeps the names already loaded, or the "User N" fallback.
-    fetchUsers().then((result) => {
-      if (!ignore && result.ok) setUsers(result.data);
+    fetchUsers({ signal }).then((result) => {
+      if (!signal.aborted && result.ok) setUsers(result.data);
     });
-    return () => {
-      ignore = true;
-    };
+    return () => controller.abort();
   }, [attempt]);
 
   function reload() {
-    setState({ status: "loading" });
+    setState(LOADING);
     setAttempt((current) => current + 1);
   }
 
@@ -171,7 +192,7 @@ export function PostsView() {
 
   let status: string;
   if (state.status === "loading") {
-    status = "Loading posts…";
+    status = state.slow ? "Slow connection, still trying…" : "Loading posts…";
   } else if (state.status === "error") {
     status = "Posts unavailable";
   } else if (selected) {

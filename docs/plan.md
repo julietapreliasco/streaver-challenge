@@ -22,7 +22,7 @@ The app lists posts from its own API (Next.js, Prisma and SQLite), filters them 
 - **Runtime:** local only, no deploy, no Docker. A minimal CI with lint, typecheck, test and build.
 
 **Unstable connections: approach B (A first, then B)**
-- **A:** GET with an 8 s timeout, 2 retries (1 s and 2 s backoff) and a total budget of about 20 s. DELETE with a single attempt and a timeout. Loaded data stays visible. The online/offline indicator is informative only.
+- **A:** GET with an 8 s timeout, 2 retries (1 s and 2 s backoff) and a total budget of about 20 s. DELETE with a single attempt and a timeout. While retrying, the status reads "Slow connection, still trying…", with no attempt number. Loaded data stays visible. The online/offline indicator is informative only.
 - **B:** a `localStorage` cache, versioned and validated with Zod (discarded if it fails validation), plus a delete outbox.
 - **A card never disappears until the server confirms the delete.**
   - Online: the dialog shows "Deleting…" and the card goes away on a 204.
@@ -95,8 +95,8 @@ Each ambiguity is logged in `assumptions.md` when it is resolved in code.
 | 4 | `feat/posts-page` | `/posts` following the Figma design, with cards (id, title and body clamped to 3 lines) and the loading, empty, error and success states, fetched on the client (`useEffect`) with the response validated by Zod. `/` redirects to `/posts`. Install `@testing-library/react`, `@testing-library/dom`, `@testing-library/user-event` and `jsdom` | Tests for the four states. Retry in the error state |
 | 5 | `feat/author-filter` | The select synced with `?userId=` (see the filter decisions), with back and forward. An invalid or unknown id is treated as "All". It fetches `/api/users` and the card shows the author name | Tests that the filter changes the list and the URL, that the initial URL applies the filter, the empty state per author, and that a users failure keeps the posts visible. Real back and forward are tested in the step 9 E2E |
 | 6 | `feat/delete-dialog` | Native `<dialog>` with `showModal()`, the error inside the dialog and Escape blocked during "Deleting…". After a delete, the focus moves to the next card's Delete button (the previous one for the last card, the filter when no card is left). jsdom has no `<dialog>`, so the tests stub `showModal` and `close`, and the E2E tests cover the real behavior | Tests for confirm, cancel, Escape, focus returning to the button, and the server error showing. A 404 with `NOT_FOUND` removes the card; a 404 without it shows an error |
-| 7 | `feat/resilient-fetch` | Resilience A | Tests with a fetch that fails or hangs: data stays visible, retry, time budget |
-| 8 | `feat/offline-outbox` | Resilience B | Tests for each case of approach B: a refetch does not revive a pending post, two syncs never run at once, Undo, a corrupt cache is discarded, the snackbar |
+| 7 | `feat/resilient-fetch` | Resilience A: timeout and retries for GET, a timeout for DELETE, "Slow connection, still trying…" and an offline indicator | Tests with a fetch that fails or hangs: retries, time budget, and the dialog recovering after a hung DELETE |
+| 8 | `feat/offline-outbox` | Resilience B, with the "Last updated" banner and Retry over the saved posts | Tests for each case of approach B: data stays visible when the GET fails, a refetch does not revive a pending post, two syncs never run at once, Undo, a corrupt cache is discarded, the snackbar |
 | 9 | `test/e2e` | Playwright (ask first) | `npm run test:e2e` green. Decide whether it runs in CI |
 | 10 | `docs/final-pass` | Accessibility, README with "how to test a bad connection", review `assumptions.md` and `docs/ai-workflow.md` (linked from the README), clean clone test and public repo | A fresh clone runs with the README alone and CI is green |
 

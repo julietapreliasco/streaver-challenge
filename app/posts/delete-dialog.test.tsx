@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Post } from "@/lib/posts";
@@ -7,19 +7,24 @@ import { DeleteDialog } from "./delete-dialog";
 
 const POST: Post = { id: 7, userId: 1, title: "A post to delete", body: "Body" };
 
-// Answers the DELETE requests with the given replies in order.
-function mockDelete(...replies: (Response | Error | Promise<never>)[]) {
-  const fetchMock = vi.fn<typeof fetch>(async () => {
+const HANGS = "hangs";
+
+// Answers the DELETE requests with the given replies in order. HANGS never answers, but
+// rejects when its signal aborts, as a real fetch does.
+function mockDelete(...replies: (Response | Error | typeof HANGS)[]) {
+  const fetchMock = vi.fn<typeof fetch>((_input, init) => {
     const reply = replies.shift();
-    if (reply === undefined) throw new Error("Unexpected request");
-    if (reply instanceof Error) throw reply;
-    return reply;
+    if (reply === undefined) return Promise.reject(new Error("Unexpected request"));
+    if (reply === HANGS) {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      });
+    }
+    return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
-
-const HANGS = new Promise<never>(() => {});
 
 function renderDialog() {
   const onCancel = vi.fn();
@@ -41,6 +46,7 @@ function confirmButton() {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -81,7 +87,10 @@ describe("DeleteDialog", () => {
 
     await userEvent.setup().click(confirmButton());
 
-    expect(fetchMock).toHaveBeenCalledWith("/api/posts/7", { method: "DELETE" });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/posts/7",
+      expect.objectContaining({ method: "DELETE" }),
+    );
     await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(POST));
     expect(dialog.open).toBe(false);
     expect(onCancel).not.toHaveBeenCalled();
@@ -103,6 +112,28 @@ describe("DeleteDialog", () => {
     expect(dialog.open).toBe(true);
     expect(onCancel).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("lets the user cancel or try again when the delete times out", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The first request reached the server but its answer was lost: the retry finds no post.
+    mockDelete(
+      HANGS,
+      Response.json({ error: { code: "NOT_FOUND", message: "Post 7 does not exist." } }, { status: 404 }),
+    );
+    const { dialog, onDeleted } = renderDialog();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    await user.click(confirmButton());
+    await act(() => vi.advanceTimersByTimeAsync(8_000));
+
+    expect(screen.getByRole("alert").textContent).toContain("The post may already be deleted");
+    expect(confirmButton().textContent).toBe("Try again");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled).toBe(false);
+    expect(dialog.open).toBe(true);
+
+    await user.click(confirmButton());
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(POST));
   });
 
   it("shows the server error inside the dialog and retries", async () => {
