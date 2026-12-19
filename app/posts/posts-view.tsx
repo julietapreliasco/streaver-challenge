@@ -8,14 +8,25 @@ import { listAuthors, parseUserId, showAuthor } from "./authors";
 import { Button } from "./button";
 import { DeleteDialog } from "./delete-dialog";
 import { PostCard, SkeletonCard } from "./post-card";
+import { StateBox } from "./state-box";
 import { useOnline } from "./use-online";
-import { usePosts } from "./use-posts";
+import { usePosts, type PostsState } from "./use-posts";
 
 const SKELETON_CARDS = 6;
 
 const LIST = "grid items-start gap-4 md:grid-cols-2 md:gap-6 lg:grid-cols-3";
-const STATE_BOX =
-  "flex flex-col items-center gap-3 rounded-2xl bg-surface px-8 py-[72px] text-center";
+
+// The status line under the title, announced to screen readers on every change.
+// filtered means an author is selected, so the count reads "3 of 100 posts".
+function statusText(state: PostsState, visibleCount: number, filtered: boolean) {
+  if (state.status === "loading") {
+    return state.slow ? "Slow connection, still trying…" : "Loading posts…";
+  }
+  if (state.status === "error") return "Posts unavailable";
+  const total = state.posts.length;
+  if (filtered) return `${visibleCount} of ${total} ${total === 1 ? "post" : "posts"}`;
+  return total === 1 ? "1 post" : `${total} posts`;
+}
 
 function Header({ status, filter }: { status: string; filter: ReactNode }) {
   const online = useOnline();
@@ -110,21 +121,10 @@ export function PostsView() {
     setDeleteTarget(null);
   }
 
-  let status: string;
-  if (state.status === "loading") {
-    status = state.slow ? "Slow connection, still trying…" : "Loading posts…";
-  } else if (state.status === "error") {
-    status = "Posts unavailable";
-  } else if (selected) {
-    status = `${visiblePosts.length} of ${posts.length} ${posts.length === 1 ? "post" : "posts"}`;
-  } else {
-    status = posts.length === 1 ? "1 post" : `${posts.length} posts`;
-  }
-
   return (
     <>
       <Header
-        status={status}
+        status={statusText(state, visiblePosts.length, selected !== null)}
         filter={
           <AuthorFilter
             authors={authors}
@@ -139,38 +139,37 @@ export function PostsView() {
       {state.status === "loading" && <SkeletonList />}
 
       {state.status === "error" && (
-        <div role="alert" className={`${STATE_BOX} border-2 border-accent-pink`}>
-          <span className="rounded-full bg-accent-pink px-2.5 py-1 text-xs font-bold">Error</span>
-          <h2 className="font-pixel text-[28px] font-bold">Couldn&apos;t load posts</h2>
-          <p className="max-w-[440px] text-base leading-normal text-muted">{state.message}</p>
-          <Button onClick={reload} className="mt-2">
-            Retry
-          </Button>
-        </div>
+        <StateBox tone="error" title="Couldn't load posts" action={<Button onClick={reload}>Retry</Button>}>
+          {state.message}
+        </StateBox>
       )}
 
       {state.status === "success" && visiblePosts.length === 0 && selected && (
-        <div className={`${STATE_BOX} border-[1.5px] border-dashed border-border`}>
-          <h2 className="font-pixel text-[28px] font-bold">No posts by {selected.name}</h2>
-          <p className="max-w-[440px] text-base leading-normal text-muted">
-            This author has no posts right now.
-          </p>
-          <Button variant="secondary" onClick={showAllPosts} className="mt-2">
-            Show all posts
-          </Button>
-        </div>
+        <StateBox
+          tone="empty"
+          title={`No posts by ${selected.name}`}
+          action={
+            <Button variant="secondary" onClick={showAllPosts}>
+              Show all posts
+            </Button>
+          }
+        >
+          This author has no posts right now.
+        </StateBox>
       )}
 
       {state.status === "success" && visiblePosts.length === 0 && !selected && (
-        <div className={`${STATE_BOX} border-[1.5px] border-dashed border-border`}>
-          <h2 className="font-pixel text-[28px] font-bold">No posts yet</h2>
-          <p className="max-w-[440px] text-base leading-normal text-muted">
-            There are no posts to show right now. New posts will appear here.
-          </p>
-          <Button variant="secondary" onClick={reload} className="mt-2">
-            Reload
-          </Button>
-        </div>
+        <StateBox
+          tone="empty"
+          title="No posts yet"
+          action={
+            <Button variant="secondary" onClick={reload}>
+              Reload
+            </Button>
+          }
+        >
+          There are no posts to show right now. New posts will appear here.
+        </StateBox>
       )}
 
       {state.status === "success" && visiblePosts.length > 0 && (
