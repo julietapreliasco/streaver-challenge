@@ -146,6 +146,13 @@ export function PostsView() {
     setDeleteTarget(null);
   }
 
+  // Retry hides the banner and its button, so the focus moves to the filter instead of
+  // falling back to the top of the page, while the posts stay on screen.
+  function retryRefresh() {
+    filterRef.current?.focus();
+    reload();
+  }
+
   // The card and its button disappear, so the focus moves to the next card's Delete button
   // (the previous one for the last card, the filter when no card is left). A keyboard user
   // deleting several posts keeps their place in the list.
@@ -183,7 +190,7 @@ export function PostsView() {
       )}
 
       {loaded && request.status === "error" && (
-        <RefreshError message={request.message} savedAt={loaded.savedAt} onRetry={reload} />
+        <RefreshError message={request.message} savedAt={loaded.savedAt} onRetry={retryRefresh} />
       )}
 
       {loaded && visiblePosts.length === 0 && selected && (

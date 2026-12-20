@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readCache, writeCache } from "@/lib/cache";
 import { POSTS_CACHE_KEY, PostListSchema, type Post } from "@/lib/posts";
-import { USERS_CACHE_KEY, type User } from "@/lib/users";
+import { USERS_CACHE_KEY, UserListSchema, type User } from "@/lib/users";
 import { PostsView } from "./posts-view";
 
 // useSearchParams reads the jsdom URL and re-renders on popstate. Next.js does the same
@@ -39,9 +39,9 @@ const USERS: User[] = [
 type Reply = Response | Error;
 
 // Answers /api/posts and the DELETE requests with the given replies in order, and /api/users
-// with a fresh reply each time.
+// with a fresh reply each time. A pending promise holds the request until the test resolves it.
 function mockApi(
-  posts: Reply[],
+  posts: (Reply | Promise<Reply>)[],
   users: () => Reply = () => Response.json(USERS),
   deletes: Reply[] = [],
 ) {
@@ -50,7 +50,7 @@ function mockApi(
     let reply: Reply | undefined;
     if (init?.method === "DELETE") reply = deletes.shift();
     else if (input === "/api/users") reply = users();
-    else reply = queue.shift();
+    else reply = await queue.shift();
     if (reply === undefined) throw new Error(`Unexpected request to ${String(input)}`);
     if (reply instanceof Error) throw reply;
     return reply;
@@ -378,7 +378,8 @@ describe("PostsView", () => {
     it("keeps the cached posts visible with the last update time when the refresh fails", async () => {
       useRetryTimers();
       writeCache(POSTS_CACHE_KEY, POSTS, SAVED_AT);
-      const fetchMock = mockApi([...threeTimes(offline), Response.json([POSTS[1]])]);
+      const retry = Promise.withResolvers<Reply>();
+      const fetchMock = mockApi([...threeTimes(offline), retry.promise]);
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
       render(<PostsView />);
@@ -395,8 +396,14 @@ describe("PostsView", () => {
       expect(status()).toBe("2 posts");
 
       await user.click(within(alert).getByRole("button", { name: "Retry" }));
-      await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
+      // The posts stay while the request runs again, and the focus does not fall to the page.
       expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getAllByRole("article")).toHaveLength(2);
+      expect(status()).toBe("2 posts · Updating…");
+      expect(document.activeElement).toBe(authorSelect());
+
+      retry.resolve(Response.json([POSTS[1]]));
+      await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
       expect(postRequests(fetchMock)).toBe(4);
     });
 
@@ -426,6 +433,24 @@ describe("PostsView", () => {
       expect(screen.queryByRole("article")).toBeNull();
       expect(await screen.findAllByRole("article")).toHaveLength(2);
       expect(readCache(POSTS_CACHE_KEY, PostListSchema)?.data).toEqual(POSTS);
+      await waitFor(() => expect(readCache(USERS_CACHE_KEY, UserListSchema)?.data).toEqual(USERS));
+    });
+
+    it("keeps a deleted post away when an older refresh answers after the delete", async () => {
+      writeCache(POSTS_CACHE_KEY, POSTS, SAVED_AT);
+      // The refresh read the posts before the delete, so it still has the first one.
+      const refresh = Promise.withResolvers<Reply>();
+      mockApi([refresh.promise], undefined, [deleted()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await deletePostByTitle(user, "First post");
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+
+      refresh.resolve(Response.json(POSTS));
+      await waitFor(() => expect(status()).toBe("1 post"));
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+      expect(readCache(POSTS_CACHE_KEY, PostListSchema)?.data).toEqual([POSTS[1]]);
     });
 
     it("removes a deleted post from the cache", async () => {

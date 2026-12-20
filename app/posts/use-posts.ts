@@ -1,4 +1,4 @@
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { browser } from "react-dom";
 import { readCache, writeCache } from "@/lib/cache";
 import { POSTS_CACHE_KEY, PostListSchema, fetchPosts, type Post } from "@/lib/posts";
@@ -44,12 +44,17 @@ export function usePosts() {
   const [users, setUsers] = useState<User[]>(readCachedUsers);
   // Bumped by reload to run the effect again.
   const [attempt, setAttempt] = useState(0);
+  // The posts deleted since the current request started. Its response may have been read
+  // before the delete, so they are left out of it.
+  const deletedSinceRequest = useRef(new Set<number>());
 
   useEffect(() => {
     // Aborted on unmount or when a newer request starts: the request and its retries stop,
     // and a late response is ignored.
     const controller = new AbortController();
     const { signal } = controller;
+    // A request that starts after a delete no longer gets the deleted post.
+    deletedSinceRequest.current.clear();
     // The status line says the connection is slow, so the user does not reload the page
     // and throw away the request that is still trying.
     function showSlow() {
@@ -59,7 +64,15 @@ export function usePosts() {
     fetchPosts({ signal, onRetry: showSlow }).then((result) => {
       if (signal.aborted) return;
       if (result.ok) {
-        setLoaded(toLoaded(result.data, Date.now()));
+        const deleted = deletedSinceRequest.current;
+        const posts = result.data.filter((post) => !deleted.has(post.id));
+        setLoaded({
+          posts,
+          // From the full response: the author of a deleted post stays in the filter, as
+          // after any other delete.
+          authorIds: result.data.map((post) => post.userId),
+          savedAt: Date.now(),
+        });
         setRequest({ status: "done" });
       } else {
         setRequest({ status: "error", message: result.message });
@@ -89,6 +102,7 @@ export function usePosts() {
   // Called once the server confirmed the delete. savedAt stays: the other posts are no
   // fresher than before.
   function removePost(id: number) {
+    deletedSinceRequest.current.add(id);
     setLoaded(
       (current) => current && { ...current, posts: current.posts.filter((post) => post.id !== id) },
     );
