@@ -2,8 +2,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Post } from "@/lib/posts";
-import type { User } from "@/lib/users";
+import { readCache, writeCache } from "@/lib/cache";
+import { POSTS_CACHE_KEY, PostListSchema, type Post } from "@/lib/posts";
+import { USERS_CACHE_KEY, UserListSchema, type User } from "@/lib/users";
 import { PostsView } from "./posts-view";
 
 // useSearchParams reads the jsdom URL and re-renders on popstate. Next.js does the same
@@ -38,9 +39,9 @@ const USERS: User[] = [
 type Reply = Response | Error;
 
 // Answers /api/posts and the DELETE requests with the given replies in order, and /api/users
-// with a fresh reply each time.
+// with a fresh reply each time. A pending promise holds the request until the test resolves it.
 function mockApi(
-  posts: Reply[],
+  posts: (Reply | Promise<Reply>)[],
   users: () => Reply = () => Response.json(USERS),
   deletes: Reply[] = [],
 ) {
@@ -49,7 +50,7 @@ function mockApi(
     let reply: Reply | undefined;
     if (init?.method === "DELETE") reply = deletes.shift();
     else if (input === "/api/users") reply = users();
-    else reply = queue.shift();
+    else reply = await queue.shift();
     if (reply === undefined) throw new Error(`Unexpected request to ${String(input)}`);
     if (reply instanceof Error) throw reply;
     return reply;
@@ -115,6 +116,8 @@ function authorSelect() {
 }
 
 beforeEach(() => {
+  // The cache would carry posts from one test into the next.
+  localStorage.clear();
   window.history.replaceState(null, "", "/posts");
   const pushState = window.history.pushState.bind(window.history);
   vi.spyOn(window.history, "pushState").mockImplementation((...args) => {
@@ -351,6 +354,115 @@ describe("PostsView", () => {
       window.dispatchEvent(new Event("online"));
     });
     expect(screen.queryByText("You're offline")).toBeNull();
+  });
+
+  describe("offline cache", () => {
+    const SAVED_AT = new Date(2026, 11, 18, 9, 30).getTime();
+
+    function status() {
+      return screen.getByRole("status").textContent;
+    }
+
+    it("shows the cached posts at once, then the server's", async () => {
+      writeCache(POSTS_CACHE_KEY, [POSTS[0]], SAVED_AT);
+      mockApi([Response.json(POSTS)]);
+
+      render(<PostsView />);
+
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+      expect(status()).toBe("1 post · Updating…");
+      await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(2));
+      expect(status()).toBe("2 posts");
+    });
+
+    it("keeps the cached posts visible with the last update time when the refresh fails", async () => {
+      useRetryTimers();
+      writeCache(POSTS_CACHE_KEY, POSTS, SAVED_AT);
+      const retry = Promise.withResolvers<Reply>();
+      const fetchMock = mockApi([...threeTimes(offline), retry.promise]);
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+      render(<PostsView />);
+      await waitFor(() => expect(status()).toBe("2 posts · Slow connection, still trying…"));
+      await skipRetryWaits();
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("Couldn't refresh the posts.");
+      expect(alert.textContent).toContain("Can't reach the server.");
+      expect(alert.textContent).toContain(
+        `Last updated ${new Date(SAVED_AT).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.`,
+      );
+      expect(screen.getAllByRole("article")).toHaveLength(2);
+      expect(status()).toBe("2 posts");
+
+      await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      // The posts stay while the request runs again, and the focus does not fall to the page.
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getAllByRole("article")).toHaveLength(2);
+      expect(status()).toBe("2 posts · Updating…");
+      expect(document.activeElement).toBe(authorSelect());
+
+      retry.resolve(Response.json([POSTS[1]]));
+      await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
+      expect(postRequests(fetchMock)).toBe(4);
+    });
+
+    it("saves the posts and the users, so the next visit shows them without a connection", async () => {
+      mockApi([Response.json(POSTS)]);
+      const { unmount } = render(<PostsView />);
+      await screen.findByRole("option", { name: "Leanne Graham" });
+      unmount();
+
+      mockApi([offline()], () => offline());
+      render(<PostsView />);
+
+      const cards = screen.getAllByRole("article");
+      expect(cards).toHaveLength(2);
+      expect(within(cards[0]).getByText("Leanne Graham")).toBeDefined();
+      expect(authorSelect().disabled).toBe(false);
+    });
+
+    it("discards a corrupt cache and loads the posts from the server", async () => {
+      localStorage.setItem(POSTS_CACHE_KEY, "{broken");
+      localStorage.setItem(USERS_CACHE_KEY, JSON.stringify({ version: 1, savedAt: 1, data: [{ id: "x" }] }));
+      mockApi([Response.json(POSTS)]);
+
+      render(<PostsView />);
+
+      expect(status()).toBe("Loading posts…");
+      expect(screen.queryByRole("article")).toBeNull();
+      expect(await screen.findAllByRole("article")).toHaveLength(2);
+      expect(readCache(POSTS_CACHE_KEY, PostListSchema)?.data).toEqual(POSTS);
+      await waitFor(() => expect(readCache(USERS_CACHE_KEY, UserListSchema)?.data).toEqual(USERS));
+    });
+
+    it("keeps a deleted post away when an older refresh answers after the delete", async () => {
+      writeCache(POSTS_CACHE_KEY, POSTS, SAVED_AT);
+      // The refresh read the posts before the delete, so it still has the first one.
+      const refresh = Promise.withResolvers<Reply>();
+      mockApi([refresh.promise], undefined, [deleted()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await deletePostByTitle(user, "First post");
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+
+      refresh.resolve(Response.json(POSTS));
+      await waitFor(() => expect(status()).toBe("1 post"));
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+      expect(readCache(POSTS_CACHE_KEY, PostListSchema)?.data).toEqual([POSTS[1]]);
+    });
+
+    it("removes a deleted post from the cache", async () => {
+      mockApi([Response.json(POSTS)], undefined, [deleted()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await screen.findAllByRole("article");
+      await deletePostByTitle(user, "First post");
+
+      expect(readCache(POSTS_CACHE_KEY, PostListSchema)?.data).toEqual([POSTS[1]]);
+    });
   });
 
   describe("deleting a post", () => {

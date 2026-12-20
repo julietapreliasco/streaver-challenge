@@ -17,8 +17,13 @@ export const PostSchema = z.object({
 
 export type Post = z.infer<typeof PostSchema>;
 
+export const PostListSchema = z.array(PostSchema);
+
+// The localStorage key of the last list of posts, read when the page opens.
+export const POSTS_CACHE_KEY = "streaver:posts";
+
 export function fetchPosts(options?: FetchOptions) {
-  return fetchJson("/api/posts", z.array(PostSchema), "posts", options);
+  return fetchJson("/api/posts", PostListSchema, "posts", options);
 }
 
 export type DeleteResult = { ok: true } | { ok: false; message: string };

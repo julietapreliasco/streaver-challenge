@@ -19,12 +19,12 @@ The app lists posts from its own API (Next.js, Prisma and SQLite), filters them 
 - **Pagination:** none, because the brief asks for all posts and there are 100. `Post.userId` has an index. To scale: cursor pagination and server-side filtering.
 - **Fields:** Post is stored whole (id, userId, title, body). User keeps only id, name, username and email.
 - **Seed:** reads a committed JSON snapshot (`prisma/data/*.json`), validated with Zod, and is idempotent. `db:reset` restores the data.
-- **Errors:** a persistent inline banner with Retry and "Last updated" for loading, an error inside the dialog for a direct delete, and a hand-made accessible snackbar for outbox results.
+- **Errors:** a persistent inline banner with Retry and "Last updated" for loading, an error inside the dialog for a direct delete, and a hand-made accessible snackbar for every delete result outside the dialog: a confirmed delete, a queued delete and the outbox sync results.
 - **Runtime:** local only, no deploy, no Docker. A minimal CI with lint, typecheck, test and build.
 
 **Unstable connections: approach B (A first, then B)**
 - **A:** GET with an 8 s timeout, 2 retries (1 s and 2 s backoff) and a total budget of about 20 s. DELETE with a single attempt and a timeout. While retrying, the status reads "Slow connection, still trying…", with no attempt number. Loaded data stays visible. The online/offline indicator is informative only.
-- **B:** a `localStorage` cache, versioned and validated with Zod (discarded if it fails validation), plus a delete outbox.
+- **B:** a `localStorage` cache of the posts and users, versioned and validated with Zod (discarded if it fails validation), plus a delete outbox. The cache shows at once and the posts are fetched again behind it (stale-while-revalidate). The cache and the queue are pure modules in `lib/`, used by one hook, so they are tested without React.
 - **A card never disappears until the server confirms the delete.**
   - Online: the dialog shows "Deleting…" and the card goes away on a 204.
   - No network or timeout: the card shows "Pending deletion · will sync when online" with Undo. Undo is disabled while the request is in flight.
@@ -99,11 +99,12 @@ Each ambiguity is logged in `assumptions.md` when it is resolved in code.
 | 7 | `feat/resilient-fetch` | Resilience A: timeout and retries for GET, a timeout for DELETE, "Slow connection, still trying…" and an offline indicator | Tests with a fetch that fails or hangs: retries, time budget, and the dialog recovering after a hung DELETE |
 | 7.5 | `refactor/posts-view` | Split `PostsView` before step 8 adds to it: a `usePosts` hook (fetch state, reload, remove), the author and URL helpers in their own module, the status text as a pure function and a shared `StateBox` for the empty and error states. No behavior change | The existing component tests pass without changes. Unit tests for `parseUserId` and `listAuthors` |
 | 7.6 | `feat/expand-post` | "Show more" / "Show less" on the card body, shown only when the text is clamped, with `aria-expanded` | Tests: the button expands and collapses the body, and it does not appear when the text fits |
-| 8 | `feat/offline-outbox` | Resilience B, with the "Last updated" banner and Retry over the saved posts | Tests for each case of approach B: data stays visible when the GET fails, a refetch does not revive a pending post, two syncs never run at once, Undo, a corrupt cache is discarded, the snackbar |
+| 8a | `feat/offline-cache` | Resilience B, part 1: a `localStorage` cache of the posts and users (a pure module in `lib/`), shown at once and revalidated behind, with the "Last updated" banner and Retry over the saved posts | Tests: data stays visible when the GET fails, a corrupt cache is discarded, the next visit shows the data without a connection, a delete updates the cache |
+| 8b | `feat/offline-outbox` | Resilience B, part 2: the delete outbox (a pure module in `lib/`), the "Pending deletion" card with Undo, the sync and the snackbar | Tests: a refetch does not revive a pending post, two syncs never run at once, Undo, how each sync response is handled, the snackbar |
 | 9 | `test/e2e` | Playwright (ask first) | `npm run test:e2e` green. Decide whether it runs in CI |
-| 10 | `docs/final-pass` | Accessibility, README with "how to test a bad connection", review `assumptions.md` and `docs/ai-workflow.md` (linked from the README), clean clone test and public repo | A fresh clone runs with the README alone and CI is green |
+| 10 | `docs/final-pass` | Accessibility, README with "how to test a bad connection" (block `/api/posts` in DevTools, and the limit: opening the page offline shows the browser's offline page), review `assumptions.md` and `docs/ai-workflow.md` (linked from the README), clean clone test and public repo | A fresh clone runs with the README alone and CI is green |
 
-Optional: a minimal service worker for the app shell, only if there is time left.
+Optional: a minimal service worker for the app shell, only if there is time left after 8b. Until then the limit is documented in `assumptions.md`.
 
 ---
 
