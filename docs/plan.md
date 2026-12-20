@@ -99,11 +99,12 @@ Each ambiguity is logged in `assumptions.md` when it is resolved in code.
 | 7 | `feat/resilient-fetch` | Resilience A: timeout and retries for GET, a timeout for DELETE, "Slow connection, still trying…" and an offline indicator | Tests with a fetch that fails or hangs: retries, time budget, and the dialog recovering after a hung DELETE |
 | 7.5 | `refactor/posts-view` | Split `PostsView` before step 8 adds to it: a `usePosts` hook (fetch state, reload, remove), the author and URL helpers in their own module, the status text as a pure function and a shared `StateBox` for the empty and error states. No behavior change | The existing component tests pass without changes. Unit tests for `parseUserId` and `listAuthors` |
 | 7.6 | `feat/expand-post` | "Show more" / "Show less" on the card body, shown only when the text is clamped, with `aria-expanded` | Tests: the button expands and collapses the body, and it does not appear when the text fits |
-| 8 | `feat/offline-outbox` | Resilience B, with the "Last updated" banner and Retry over the saved posts | Tests for each case of approach B: data stays visible when the GET fails, a refetch does not revive a pending post, two syncs never run at once, Undo, a corrupt cache is discarded, the snackbar |
+| 8a | `feat/offline-cache` | Resilience B, part 1: a `localStorage` cache of the posts and users (a pure module in `lib/`), shown at once and revalidated behind, with the "Last updated" banner and Retry over the saved posts | Tests: data stays visible when the GET fails, a corrupt cache is discarded, the next visit shows the data without a connection, a delete updates the cache |
+| 8b | `feat/offline-outbox` | Resilience B, part 2: the delete outbox (a pure module in `lib/`), the "Pending deletion" card with Undo, the sync and the snackbar | Tests: a refetch does not revive a pending post, two syncs never run at once, Undo, how each sync response is handled, the snackbar |
 | 9 | `test/e2e` | Playwright (ask first) | `npm run test:e2e` green. Decide whether it runs in CI |
-| 10 | `docs/final-pass` | Accessibility, README with "how to test a bad connection", review `assumptions.md` and `docs/ai-workflow.md` (linked from the README), clean clone test and public repo | A fresh clone runs with the README alone and CI is green |
+| 10 | `docs/final-pass` | Accessibility, README with "how to test a bad connection" (block `/api/posts` in DevTools, and the limit: opening the page offline shows the browser's offline page), review `assumptions.md` and `docs/ai-workflow.md` (linked from the README), clean clone test and public repo | A fresh clone runs with the README alone and CI is green |
 
-Optional: a minimal service worker for the app shell, only if there is time left.
+Optional: a minimal service worker for the app shell, only if there is time left after 8b. Until then the limit is documented in `assumptions.md`.
 
 ---
 
