@@ -1,22 +1,47 @@
-import { useEffect, useState } from "react";
-import { fetchPosts, type Post } from "@/lib/posts";
-import { fetchUsers, type User } from "@/lib/users";
+import { use, useEffect, useState } from "react";
+import { browser } from "react-dom";
+import { readCache, writeCache } from "@/lib/cache";
+import { POSTS_CACHE_KEY, PostListSchema, fetchPosts, type Post } from "@/lib/posts";
+import { USERS_CACHE_KEY, UserListSchema, fetchUsers, type User } from "@/lib/users";
 
-export type PostsState =
+// The last list of posts the page has: from the cache until the server answers, then from
+// the server. savedAt is when the server sent it. authorIds comes from the posts as loaded,
+// so an author stays in the filter after a delete removes their last post, even when the
+// users failed to load.
+export type LoadedPosts = { posts: Post[]; authorIds: number[]; savedAt: number };
+
+// The request for the posts. A failure keeps the loaded posts visible.
+export type PostsRequest =
   // slow is set once the first attempt fails and the request is retried.
   | { status: "loading"; slow: boolean }
   | { status: "error"; message: string }
-  // authorIds comes from the posts as loaded, so an author stays in the filter after a
-  // delete removes their last post, even when the users failed to load.
-  | { status: "success"; posts: Post[]; authorIds: number[] };
+  | { status: "done" };
 
-const LOADING: PostsState = { status: "loading", slow: false };
+const LOADING: PostsRequest = { status: "loading", slow: false };
 
-// The posts and the users of the page. The users load in the same request cycle, so Retry
-// fetches both, but they only add names: a failure never blocks the posts.
+function toLoaded(posts: Post[], savedAt: number): LoadedPosts {
+  return { posts, authorIds: posts.map((post) => post.userId), savedAt };
+}
+
+function readCachedPosts() {
+  const cached = readCache(POSTS_CACHE_KEY, PostListSchema);
+  return cached && toLoaded(cached.data, cached.savedAt);
+}
+
+function readCachedUsers() {
+  return readCache(USERS_CACHE_KEY, UserListSchema)?.data ?? [];
+}
+
+// The posts and the users of the page. The cache shows at once and the request updates it
+// (stale-while-revalidate). The users load in the same request cycle, so Retry fetches
+// both, but they only add names: a failure never blocks the posts.
 export function usePosts() {
-  const [state, setState] = useState<PostsState>(LOADING);
-  const [users, setUsers] = useState<User[]>([]);
+  // localStorage exists only in the browser. This makes the server render the Suspense
+  // fallback, so the first render here reads the cache without a hydration mismatch.
+  use(browser("The posts are read from the localStorage cache."));
+  const [loaded, setLoaded] = useState<LoadedPosts | null>(readCachedPosts);
+  const [request, setRequest] = useState<PostsRequest>(LOADING);
+  const [users, setUsers] = useState<User[]>(readCachedUsers);
   // Bumped by reload to run the effect again.
   const [attempt, setAttempt] = useState(0);
 
@@ -29,40 +54,45 @@ export function usePosts() {
     // and throw away the request that is still trying.
     function showSlow() {
       if (signal.aborted) return;
-      setState((current) => (current.status === "loading" ? { ...current, slow: true } : current));
+      setRequest((current) => (current.status === "loading" ? { ...current, slow: true } : current));
     }
     fetchPosts({ signal, onRetry: showSlow }).then((result) => {
       if (signal.aborted) return;
-      setState(
-        result.ok
-          ? {
-              status: "success",
-              posts: result.data,
-              authorIds: result.data.map((post) => post.userId),
-            }
-          : { status: "error", message: result.message },
-      );
+      if (result.ok) {
+        setLoaded(toLoaded(result.data, Date.now()));
+        setRequest({ status: "done" });
+      } else {
+        setRequest({ status: "error", message: result.message });
+      }
     });
     // A failure keeps the names already loaded, or the "User N" fallback.
     fetchUsers({ signal }).then((result) => {
-      if (!signal.aborted && result.ok) setUsers(result.data);
+      if (signal.aborted || !result.ok) return;
+      setUsers(result.data);
+      writeCache(USERS_CACHE_KEY, result.data);
     });
     return () => controller.abort();
   }, [attempt]);
 
+  // Every change to the posts, such as a delete, is saved for the next visit. A failed write
+  // only means the next visit has no cache.
+  useEffect(() => {
+    if (loaded) writeCache(POSTS_CACHE_KEY, loaded.posts, loaded.savedAt);
+  }, [loaded]);
+
+  // The loaded posts stay visible while the request runs again.
   function reload() {
-    setState(LOADING);
+    setRequest(LOADING);
     setAttempt((current) => current + 1);
   }
 
-  // Called once the server confirmed the delete.
+  // Called once the server confirmed the delete. savedAt stays: the other posts are no
+  // fresher than before.
   function removePost(id: number) {
-    setState((current) =>
-      current.status === "success"
-        ? { ...current, posts: current.posts.filter((post) => post.id !== id) }
-        : current,
+    setLoaded(
+      (current) => current && { ...current, posts: current.posts.filter((post) => post.id !== id) },
     );
   }
 
-  return { state, users, reload, removePost };
+  return { loaded, request, users, reload, removePost };
 }

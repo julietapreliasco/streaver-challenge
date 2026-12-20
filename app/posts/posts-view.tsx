@@ -10,22 +10,60 @@ import { DeleteDialog } from "./delete-dialog";
 import { PostCard, SkeletonCard } from "./post-card";
 import { StateBox } from "./state-box";
 import { useOnline } from "./use-online";
-import { usePosts, type PostsState } from "./use-posts";
+import { usePosts, type LoadedPosts, type PostsRequest } from "./use-posts";
 
 const SKELETON_CARDS = 6;
 
 const LIST = "grid items-start gap-4 md:grid-cols-2 md:gap-6 lg:grid-cols-3";
 
+const SLOW = "Slow connection, still trying…";
+
+function countPosts(count: number) {
+  return count === 1 ? "1 post" : `${count} posts`;
+}
+
 // The status line under the title, announced to screen readers on every change.
 // filtered means an author is selected, so the count reads "3 of 100 posts".
-function statusText(state: PostsState, visibleCount: number, filtered: boolean) {
-  if (state.status === "loading") {
-    return state.slow ? "Slow connection, still trying…" : "Loading posts…";
+function statusText(
+  loaded: LoadedPosts | null,
+  request: PostsRequest,
+  visibleCount: number,
+  filtered: boolean,
+) {
+  if (!loaded) {
+    if (request.status === "error") return "Posts unavailable";
+    return request.status === "loading" && request.slow ? SLOW : "Loading posts…";
   }
-  if (state.status === "error") return "Posts unavailable";
-  const total = state.posts.length;
-  if (filtered) return `${visibleCount} of ${total} ${total === 1 ? "post" : "posts"}`;
-  return total === 1 ? "1 post" : `${total} posts`;
+  const total = loaded.posts.length;
+  const count = filtered ? `${visibleCount} of ${countPosts(total)}` : countPosts(total);
+  // The posts on screen come from the cache or an earlier load until the request ends.
+  if (request.status === "loading") return `${count} · ${request.slow ? SLOW : "Updating…"}`;
+  return count;
+}
+
+function formatSavedAt(savedAt: number) {
+  return new Date(savedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+type RefreshErrorProps = { message: string; savedAt: number; onRetry: () => void };
+
+// Shown above the posts when a refresh fails: they stay on screen, so the user can keep
+// reading offline and knows how old they are.
+function RefreshError({ message, savedAt, onRetry }: RefreshErrorProps) {
+  return (
+    <div
+      role="alert"
+      className="flex flex-col gap-3 rounded-xl border-2 border-accent-pink bg-surface px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+    >
+      <p className="text-sm leading-normal">
+        <span className="font-bold">Couldn&apos;t refresh the posts.</span> {message}{" "}
+        <span className="text-muted">Last updated {formatSavedAt(savedAt)}.</span>
+      </p>
+      <Button onClick={onRetry} className="shrink-0">
+        Retry
+      </Button>
+    </div>
+  );
 }
 
 function Header({ status, filter }: { status: string; filter: ReactNode }) {
@@ -78,7 +116,7 @@ export function PostsViewFallback() {
 }
 
 export function PostsView() {
-  const { state, users, reload, removePost } = usePosts();
+  const { loaded, request, users, reload, removePost } = usePosts();
   // The post whose delete is being confirmed. The dialog is mounted only while it is set.
   const [deleteTarget, setDeleteTarget] = useState<Post | null>(null);
   const filterRef = useRef<HTMLSelectElement>(null);
@@ -92,8 +130,8 @@ export function PostsView() {
     filterRef.current?.focus();
   }
 
-  const posts = state.status === "success" ? state.posts : [];
-  const authors = listAuthors(state.status === "success" ? state.authorIds : [], users);
+  const posts = loaded?.posts ?? [];
+  const authors = listAuthors(loaded?.authorIds ?? [], users);
   // An id with no matching author is treated as "All".
   const selected = authors.find((author) => author.id === requestedUserId) ?? null;
   const visiblePosts = selected ? posts.filter((post) => post.userId === selected.id) : posts;
@@ -124,27 +162,31 @@ export function PostsView() {
   return (
     <>
       <Header
-        status={statusText(state, visiblePosts.length, selected !== null)}
+        status={statusText(loaded, request, visiblePosts.length, selected !== null)}
         filter={
           <AuthorFilter
             authors={authors}
             selectedId={selected?.id ?? null}
-            disabled={state.status !== "success"}
+            disabled={!loaded}
             onChange={showAuthor}
             ref={filterRef}
           />
         }
       />
 
-      {state.status === "loading" && <SkeletonList />}
+      {!loaded && request.status === "loading" && <SkeletonList />}
 
-      {state.status === "error" && (
+      {!loaded && request.status === "error" && (
         <StateBox tone="error" title="Couldn't load posts" action={<Button onClick={reload}>Retry</Button>}>
-          {state.message}
+          {request.message}
         </StateBox>
       )}
 
-      {state.status === "success" && visiblePosts.length === 0 && selected && (
+      {loaded && request.status === "error" && (
+        <RefreshError message={request.message} savedAt={loaded.savedAt} onRetry={reload} />
+      )}
+
+      {loaded && visiblePosts.length === 0 && selected && (
         <StateBox
           tone="empty"
           title={`No posts by ${selected.name}`}
@@ -158,7 +200,7 @@ export function PostsView() {
         </StateBox>
       )}
 
-      {state.status === "success" && visiblePosts.length === 0 && !selected && (
+      {loaded && visiblePosts.length === 0 && !selected && (
         <StateBox
           tone="empty"
           title="No posts yet"
@@ -172,7 +214,7 @@ export function PostsView() {
         </StateBox>
       )}
 
-      {state.status === "success" && visiblePosts.length > 0 && (
+      {loaded && visiblePosts.length > 0 && (
         <ul ref={listRef} className={LIST}>
           {visiblePosts.map((post) => (
             <li key={post.id}>
