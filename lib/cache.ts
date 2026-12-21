@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 // Bump it when the shape of a cached value changes: entries saved by an older version fail
-// validation and are discarded.
+// validation and are discarded. The outbox uses it too, so a bump also drops the deletes that
+// wait for a connection: those are user actions, not data the server can send again.
 const CACHE_VERSION = 1;
 
 export type Cached<T> = { data: T; savedAt: number };

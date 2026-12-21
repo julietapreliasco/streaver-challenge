@@ -10,16 +10,19 @@ type DeleteDialogProps = {
   onCancel: () => void;
   // The server confirmed the delete. The dialog is already closed.
   onDeleted: (post: Post) => void;
+  // The server could not be reached, so the delete waits in the outbox. The dialog is
+  // already closed.
+  onQueued: (post: Post) => void;
 };
 
 // A native <dialog> opened with showModal(): the browser traps the focus, makes the page
 // inert and closes it on Escape. The parent mounts it only while a delete is being confirmed.
-export function DeleteDialog({ post, onCancel, onDeleted }: DeleteDialogProps) {
+export function DeleteDialog({ post, onCancel, onDeleted, onQueued }: DeleteDialogProps) {
   const [status, setStatus] = useState<Status>({ name: "confirm" });
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  // Set before a successful close, so the close event is not reported as a cancel.
-  const deletedRef = useRef(false);
+  // Set before a close that ends the delete, so the close event is not reported as a cancel.
+  const doneRef = useRef(false);
   const deleting = status.name === "deleting";
   const titleId = useId();
   const descriptionId = useId();
@@ -37,14 +40,16 @@ export function DeleteDialog({ post, onCancel, onDeleted }: DeleteDialogProps) {
     if (deleting) return;
     setStatus({ name: "deleting" });
     const result = await deletePost(post.id);
-    if (!result.ok) {
+    // A server error stays in the dialog, where the user is waiting and can try again.
+    if (result.status === "rejected" || result.status === "failed") {
       setStatus({ name: "error", message: result.message });
       return;
     }
-    deletedRef.current = true;
+    doneRef.current = true;
     // Closing first removes the inert page, so the parent can move the focus.
     dialogRef.current?.close();
-    onDeleted(post);
+    if (result.status === "deleted") onDeleted(post);
+    else onQueued(post);
   }
 
   // Escape must not close the dialog while the request is in flight: the user would lose
@@ -60,7 +65,7 @@ export function DeleteDialog({ post, onCancel, onDeleted }: DeleteDialogProps) {
 
   // Escape and the Cancel button both end here, through the native close event.
   function handleClose() {
-    if (!deletedRef.current) onCancel();
+    if (!doneRef.current) onCancel();
   }
 
   return (

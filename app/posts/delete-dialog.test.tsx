@@ -29,8 +29,9 @@ function mockDelete(...replies: (Response | Error | typeof HANGS)[]) {
 function renderDialog() {
   const onCancel = vi.fn();
   const onDeleted = vi.fn();
-  render(<DeleteDialog post={POST} onCancel={onCancel} onDeleted={onDeleted} />);
-  return { onCancel, onDeleted, dialog: screen.getByRole<HTMLDialogElement>("dialog") };
+  const onQueued = vi.fn();
+  render(<DeleteDialog post={POST} onCancel={onCancel} onDeleted={onDeleted} onQueued={onQueued} />);
+  return { onCancel, onDeleted, onQueued, dialog: screen.getByRole<HTMLDialogElement>("dialog") };
 }
 
 // What a browser does on Escape: keydown, then a cancelable cancel event, then close.
@@ -114,26 +115,19 @@ describe("DeleteDialog", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it("lets the user cancel or try again when the delete times out", async () => {
+  it("closes and queues the delete when the request times out", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    // The first request reached the server but its answer was lost: the retry finds no post.
-    mockDelete(
-      HANGS,
-      Response.json({ error: { code: "NOT_FOUND", message: "Post 7 does not exist." } }, { status: 404 }),
-    );
-    const { dialog, onDeleted } = renderDialog();
+    mockDelete(HANGS);
+    const { dialog, onQueued, onCancel, onDeleted } = renderDialog();
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
     await user.click(confirmButton());
     await act(() => vi.advanceTimersByTimeAsync(8_000));
 
-    expect(screen.getByRole("alert").textContent).toContain("The post may already be deleted");
-    expect(confirmButton().textContent).toBe("Try again");
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled).toBe(false);
-    expect(dialog.open).toBe(true);
-
-    await user.click(confirmButton());
-    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(POST));
+    expect(onQueued).toHaveBeenCalledWith(POST);
+    expect(dialog.open).toBe(false);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(onDeleted).not.toHaveBeenCalled();
   });
 
   it("shows the server error inside the dialog and retries", async () => {
@@ -182,13 +176,14 @@ describe("DeleteDialog", () => {
     expect(onDeleted).not.toHaveBeenCalled();
   });
 
-  it("shows a connection error when the network fails", async () => {
+  it("closes and queues the delete when the network fails", async () => {
     mockDelete(new TypeError("Failed to fetch"));
-    renderDialog();
+    const { dialog, onQueued, onCancel } = renderDialog();
 
     await userEvent.setup().click(confirmButton());
 
-    expect((await screen.findByRole("alert")).textContent).toContain("Can't reach the server.");
-    expect(confirmButton().textContent).toBe("Try again");
+    await waitFor(() => expect(onQueued).toHaveBeenCalledWith(POST));
+    expect(dialog.open).toBe(false);
+    expect(onCancel).not.toHaveBeenCalled();
   });
 });

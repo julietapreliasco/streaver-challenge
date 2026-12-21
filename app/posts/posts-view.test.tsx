@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readCache, writeCache } from "@/lib/cache";
+import { readOutbox, writeOutbox } from "@/lib/outbox";
 import { POSTS_CACHE_KEY, PostListSchema, type Post } from "@/lib/posts";
 import { USERS_CACHE_KEY, UserListSchema, type User } from "@/lib/users";
 import { PostsView } from "./posts-view";
@@ -43,12 +44,12 @@ type Reply = Response | Error;
 function mockApi(
   posts: (Reply | Promise<Reply>)[],
   users: () => Reply = () => Response.json(USERS),
-  deletes: Reply[] = [],
+  deletes: (Reply | Promise<Reply>)[] = [],
 ) {
   const queue = [...posts];
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     let reply: Reply | undefined;
-    if (init?.method === "DELETE") reply = deletes.shift();
+    if (init?.method === "DELETE") reply = await deletes.shift();
     else if (input === "/api/users") reply = users();
     else reply = await queue.shift();
     if (reply === undefined) throw new Error(`Unexpected request to ${String(input)}`);
@@ -61,6 +62,10 @@ function mockApi(
 
 function postRequests(fetchMock: ReturnType<typeof mockApi>) {
   return fetchMock.mock.calls.filter(([input]) => input === "/api/posts").length;
+}
+
+function deleteRequests(fetchMock: ReturnType<typeof mockApi>) {
+  return fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE").length;
 }
 
 function offline() {
@@ -568,6 +573,245 @@ describe("PostsView", () => {
       expect(screen.getByRole("heading", { name: "No posts by Ervin Howell" })).toBeDefined();
       expect(screen.getByRole("status").textContent).toBe("0 of 1 post");
       expect(document.activeElement).toBe(authorSelect());
+    });
+  });
+
+  describe("outbox", () => {
+    const QUEUED = "Couldn't reach the server. The post will be deleted when the connection is back.";
+
+    function undoButton(title: string) {
+      return screen.getByRole("button", { name: `Undo delete: ${title}` });
+    }
+
+    function goOnline() {
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+    }
+
+    // Queues the delete of the first post: the request gets no answer.
+    async function queueFirstPost(user: ReturnType<typeof userEvent.setup>) {
+      await screen.findAllByRole("article");
+      await deletePostByTitle(user, "First post");
+      await screen.findByText("Pending deletion");
+    }
+
+    it("keeps the card pending with Undo when the delete can't reach the server", async () => {
+      mockApi([Response.json(POSTS)], undefined, [offline()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await queueFirstPost(user);
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getAllByRole("article")).toHaveLength(2);
+      expect(document.activeElement).toBe(undoButton("First post"));
+      expect(screen.getByText(QUEUED)).toBeDefined();
+      expect(readOutbox()).toEqual([1]);
+    });
+
+    it("cancels a queued delete with Undo", async () => {
+      mockApi([Response.json(POSTS)], undefined, [offline()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await queueFirstPost(user);
+      await user.click(undoButton("First post"));
+
+      expect(screen.queryByText("Pending deletion")).toBeNull();
+      expect(document.activeElement).toBe(deleteButton("First post"));
+      expect(readOutbox()).toEqual([]);
+    });
+
+    it("sends the queued delete when the browser comes back online", async () => {
+      mockApi([Response.json(POSTS)], undefined, [offline(), deleted()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await queueFirstPost(user);
+      goOnline();
+
+      await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
+      expect(screen.getByText("Deleted 1 pending post.")).toBeDefined();
+      // The focus was on the card's Undo button, so it moves to the next card.
+      expect(document.activeElement).toBe(deleteButton("Second post"));
+      expect(readOutbox()).toEqual([]);
+      // The cache is written in an effect, which can run after the card is gone.
+      await waitFor(() =>
+        expect(readCache(POSTS_CACHE_KEY, PostListSchema)?.data).toEqual([POSTS[1]]),
+      );
+    });
+
+    it("keeps a queued delete for the next visit, and the loaded posts do not revive it", async () => {
+      writeOutbox([1]);
+      // The sync on page load and the one after the posts load both find no connection.
+      mockApi([Response.json(POSTS)], undefined, [offline(), offline()]);
+
+      render(<PostsView />);
+
+      await waitFor(() => expect(screen.getByRole("status").textContent).toBe("2 posts"));
+      expect(screen.getByText("Pending deletion")).toBeDefined();
+      expect(screen.queryByRole("button", { name: "Delete post: First post" })).toBeNull();
+      expect(readOutbox()).toEqual([1]);
+    });
+
+    it("never runs two syncs at once, and blocks Undo while the request is in flight", async () => {
+      writeOutbox([1]);
+      const pending = Promise.withResolvers<Reply>();
+      const fetchMock = mockApi([Response.json(POSTS)], undefined, [pending.promise]);
+
+      render(<PostsView />);
+      await screen.findByText(/syncing…/);
+      goOnline();
+      goOnline();
+      document.dispatchEvent(new Event("visibilitychange"));
+
+      expect(deleteRequests(fetchMock)).toBe(1);
+      expect(undoButton("First post").getAttribute("aria-disabled")).toBe("true");
+
+      pending.resolve(deleted());
+      await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
+      expect(deleteRequests(fetchMock)).toBe(1);
+    });
+
+    it("restores the card when the server refuses a queued delete", async () => {
+      mockApi([Response.json(POSTS)], undefined, [
+        offline(),
+        Response.json({ error: { code: "INVALID_ID", message: "Invalid id." } }, { status: 400 }),
+      ]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await queueFirstPost(user);
+      goOnline();
+
+      expect(
+        await screen.findByText("The server refused to delete 1 post, so it is back in the list."),
+      ).toBeDefined();
+      expect(screen.queryByText("Pending deletion")).toBeNull();
+      // The focus was on Undo, which is gone: it moves to the card's Delete button.
+      expect(document.activeElement).toBe(deleteButton("First post"));
+      expect(readOutbox()).toEqual([]);
+    });
+
+    it("offers Retry when a queued delete hits a server error", async () => {
+      mockApi([Response.json(POSTS)], undefined, [offline(), serverError(), deleted()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await queueFirstPost(user);
+      goOnline();
+
+      expect(
+        await screen.findByText(
+          "Couldn't delete 1 post because of a server error. Use Retry on the card.",
+        ),
+      ).toBeDefined();
+      expect(screen.getByText("Couldn't delete")).toBeDefined();
+      expect(readOutbox()).toEqual([]);
+
+      await user.click(screen.getByRole("button", { name: "Retry delete: First post" }));
+
+      await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
+      expect(screen.getByText("Deleted 1 pending post.")).toBeDefined();
+    });
+
+    it("announces a confirmed delete and hides the message after a few seconds", async () => {
+      useRetryTimers();
+      mockApi([Response.json(POSTS)], undefined, [deleted()]);
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+      render(<PostsView />);
+      await screen.findAllByRole("article");
+      await deletePostByTitle(user, "First post");
+
+      expect(screen.getByText("Post deleted.")).toBeDefined();
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+      expect(screen.queryByText("Post deleted.")).toBeNull();
+    });
+  
+    it("sends a Retry clicked while another delete of the sync is in flight", async () => {
+      writeOutbox([1, 2]);
+      const second = Promise.withResolvers<Reply>();
+      const fetchMock = mockApi([Response.json(POSTS)], undefined, [
+        serverError(),
+        second.promise,
+        deleted(),
+      ]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      // The first delete failed and the second one is still in flight.
+      await user.click(await screen.findByRole("button", { name: "Retry delete: First post" }));
+      second.resolve(deleted());
+
+      await waitFor(() => expect(screen.queryAllByRole("article")).toHaveLength(0));
+      expect(deleteRequests(fetchMock)).toBe(3);
+      expect(readOutbox()).toEqual([]);
+    });
+
+    it("keeps a synced post away when an older load answers after the sync", async () => {
+      writeCache(POSTS_CACHE_KEY, POSTS);
+      writeOutbox([1]);
+      // The load read the posts before the delete, so it still has the first one.
+      const load = Promise.withResolvers<Reply>();
+      mockApi([load.promise], undefined, [deleted()]);
+
+      render(<PostsView />);
+      await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
+      load.resolve(Response.json(POSTS));
+
+      await waitFor(() => expect(screen.getByRole("status").textContent).toBe("1 post"));
+      expect(screen.getAllByRole("article")).toHaveLength(1);
+    });
+
+    it("leaves the focus alone when a synced card was not focused", async () => {
+      mockApi([Response.json(POSTS)], undefined, [offline(), deleted()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await queueFirstPost(user);
+      authorSelect().focus();
+      goOnline();
+
+      await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
+      expect(document.activeElement).toBe(authorSelect());
+    });
+
+    it("focuses the filter when the queued post is hidden by a filter changed meanwhile", async () => {
+      mockApi([Response.json(POSTS)], undefined, [offline()]);
+      const user = userEvent.setup();
+
+      render(<PostsView />);
+      await screen.findAllByRole("article");
+      await user.click(deleteButton("First post"));
+      // The user goes back in the history while the dialog is open: only user 2's posts show.
+      act(() => {
+        window.history.replaceState(null, "", "/posts?userId=2");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(readOutbox()).toEqual([1]);
+      expect(document.activeElement).toBe(authorSelect());
+    });
+
+    it("keeps the message while the pointer is over it", async () => {
+      useRetryTimers();
+      mockApi([Response.json(POSTS)], undefined, [deleted()]);
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+      render(<PostsView />);
+      await screen.findAllByRole("article");
+      await deletePostByTitle(user, "First post");
+      await user.hover(screen.getByText("Post deleted."));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(screen.getByText("Post deleted.")).toBeDefined();
+
+      await user.unhover(screen.getByText("Post deleted."));
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+      expect(screen.queryByText("Post deleted.")).toBeNull();
     });
   });
 });

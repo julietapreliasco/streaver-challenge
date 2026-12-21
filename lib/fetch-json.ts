@@ -60,7 +60,7 @@ export async function fetchWithTimeout(
 }
 
 // The message for a request that got no response.
-export function noResponseMessage(kind: "timeout" | "network" | "aborted") {
+function noResponseMessage(kind: "timeout" | "network" | "aborted") {
   if (kind === "timeout") return TIMEOUT_ERROR;
   if (kind === "network") return CONNECTION_ERROR;
   return "The request was canceled.";
