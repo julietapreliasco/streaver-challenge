@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { PostsView, PostsViewFallback } from "./posts-view";
+import { PostsViewFallback } from "./posts-shell";
+import { PostsView } from "./posts-view";
 
 export const metadata: Metadata = {
   title: "Posts · Streaver Challenge",

@@ -636,7 +636,10 @@ describe("PostsView", () => {
       // The focus was on the card's Undo button, so it moves to the next card.
       expect(document.activeElement).toBe(deleteButton("Second post"));
       expect(readOutbox()).toEqual([]);
-      expect(readCache(POSTS_CACHE_KEY, PostListSchema)?.data).toEqual([POSTS[1]]);
+      // The cache is written in an effect, which can run after the card is gone.
+      await waitFor(() =>
+        expect(readCache(POSTS_CACHE_KEY, PostListSchema)?.data).toEqual([POSTS[1]]),
+      );
     });
 
     it("keeps a queued delete for the next visit, and the loaded posts do not revive it", async () => {
