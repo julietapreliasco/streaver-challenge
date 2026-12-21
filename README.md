@@ -20,6 +20,21 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
+## Try it offline
+
+The app keeps working on a bad connection: loaded posts stay visible, and deletes made with no connection wait in a queue until the server answers. Opening the app with no connection needs a production build, because the service worker that caches the page only runs there:
+
+```bash
+npm run build
+npm start
+```
+
+1. Open [http://localhost:3000/posts](http://localhost:3000/posts) once while online.
+2. In DevTools, open **Network** and choose **Offline** (or stop the server).
+3. Reload: the page opens with the last posts, and the filter still works. A delete waits as "Pending deletion" and syncs when the connection returns.
+
+`npm run dev` never registers the service worker, and it removes one left by an earlier `npm start` on the same address. The service worker covers all of `http://localhost:3000`, so before running another project on that port, remove it in DevTools: **Application** → **Service workers** → **Unregister**.
+
 ## Scripts
 
 - `npm run dev`: start the development server
