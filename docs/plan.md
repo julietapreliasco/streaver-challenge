@@ -32,6 +32,7 @@ The app lists posts from its own API (Next.js, Prisma and SQLite), filters them 
   - 5xx during sync: the item leaves the queue, the card shows "Couldn't delete · Retry" and the snackbar announces it.
 - The outbox syncs on page load, on `visibilitychange`, after each successful GET and on `online`, with a flag so two syncs never run at once. A delete is queued when the fetch fails, never based on `navigator.onLine`.
 - The visible list is derived from the server list and the outbox. The outbox lives in its own `useOutbox` hook, which `PostsView` combines with `usePosts` (a confirmed sync calls `removePost`).
+- **Offline shell (step 8c):** a hand-written service worker (`public/sw.js`) caches the page, not the data. Navigations are network-first with a 4 s timeout and fall back to the cached `/posts` (whatever the `?userId=`); `/` with no network redirects to `/posts`. `/_next/static/*` is cache-first because it is hashed. On install it precaches `/posts` and the assets it references, so one online visit is enough. `/api/*` never goes through the service worker: the data stays in the `localStorage` cache and the outbox. It registers only in production; in development it unregisters any earlier service worker so it never serves stale code.
 - Escape is blocked while the dialog shows "Deleting…".
 
 **AI workflow** (see [ai-workflow.md](ai-workflow.md))
@@ -66,7 +67,7 @@ Each ambiguity is logged in `assumptions.md` when it is resolved in code.
 - **Integration (the most valuable):** the Route Handlers against a real test SQLite database, without mocking Prisma: 200, 204, 400, 404, and 500 with a targeted `vi.spyOn`.
 - **Components (Testing Library):** the filter, the dialog (focus, Escape, cancel), the four async states and the outbox states.
 - **Unit:** pure logic only (Zod schemas, seed mapping, the queue).
-- **E2E (Playwright, step 9):** 3 to 5 flows, including the API down (`page.route().abort()`) and offline mode (`context.setOffline`).
+- **E2E (Playwright, step 9):** 3 to 5 flows, including the API down (`page.route().abort()`), offline mode (`context.setOffline`) and an offline reload served by the service worker (check that `setOffline` applies to it).
 - **Not tested:** snapshots, Prisma itself, styles.
 
 ---
@@ -101,10 +102,11 @@ Each ambiguity is logged in `assumptions.md` when it is resolved in code.
 | 7.6 | `feat/expand-post` | "Show more" / "Show less" on the card body, shown only when the text is clamped, with `aria-expanded` | Tests: the button expands and collapses the body, and it does not appear when the text fits |
 | 8a | `feat/offline-cache` | Resilience B, part 1: a `localStorage` cache of the posts and users (a pure module in `lib/`), shown at once and revalidated behind, with the "Last updated" banner and Retry over the saved posts | Tests: data stays visible when the GET fails, a corrupt cache is discarded, the next visit shows the data without a connection, a delete updates the cache |
 | 8b | `feat/offline-outbox` | Resilience B, part 2: the delete outbox (a pure module in `lib/`), the "Pending deletion" card with Undo, the sync and the snackbar | Tests: a refetch does not revive a pending post, two syncs never run at once, Undo, how each sync response is handled, the snackbar |
+| 8c | `feat/app-shell-sw` | A minimal service worker for the shell (see "Offline shell"): `public/sw.js`, a component that registers it in production and unregisters it in development, `no-cache` headers for `/sw.js` in `next.config.ts`, and a "Try it offline" README section. Time-boxed to half a day; dropped if it does not work cleanly | With `build` and `start`: after one online visit to `/posts`, going offline and reloading shows the shell and the cached posts; `/posts?userId=3` and `/` work too; an online reload gets fresh HTML; `/api/*` never comes from the service worker; development has no service worker. A test for the registration. The offline-reload E2E goes to step 9 |
 | 9 | `test/e2e` | Playwright (ask first) | `npm run test:e2e` green. Decide whether it runs in CI |
-| 10 | `docs/final-pass` | Accessibility, README with "how to test a bad connection" (block `/api/posts` in DevTools, and the limit: opening the page offline shows the browser's offline page), review `assumptions.md` and `docs/ai-workflow.md` (linked from the README), clean clone test and public repo | A fresh clone runs with the README alone and CI is green |
+| 10 | `docs/final-pass` | Accessibility, README with "how to test a bad connection" (block `/api/posts` in DevTools, and open the app offline with `build` and `start`), review `assumptions.md` and `docs/ai-workflow.md` (linked from the README), clean clone test and public repo | A fresh clone runs with the README alone and CI is green |
 
-Optional: a minimal service worker for the app shell, only if there is time left after 8b. Until then the limit is documented in `assumptions.md`.
+Service worker: step 8c, hand-written. It does not replace the cache or the outbox: the service worker delivers the shell, and the app handles the data and the actions. Moving the data cache into the service worker (it loses Zod, "Last updated" and the tests, and does not run in development), an outbox on Background Sync (Chromium only, and it duplicates the state) and Serwist (a new dependency and a lot of magic for one page) were discarded. Next.js `experimental.useOffline` does not apply: it covers soft navigations and Server Actions, not client fetches or the first load.
 
 ---
 
@@ -133,7 +135,7 @@ Optional: a minimal service worker for the app shell, only if there is time left
 
 - **Docker:** solves no current problem (the database is a SQLite file) and brings issues with native binaries and volumes.
 - **React Query or SWR:** they do not solve the persisted outbox or the rollback.
-- **Offline-first with a service worker (C):** the cache is hard to debug, Background Sync does not exist in Safari or Firefox, and it is overdesign.
+- **Offline-first with a service worker (C), meaning the data and the outbox in the service worker:** the cache is hard to debug, Background Sync does not exist in Safari or Firefox, and it is overdesign.
 - **A post detail route (`/posts/[id]`) or an intercepted modal route:** they need a new endpoint and a new page with its own states, and navigating offline to a route that was not prefetched fails. Expanding the card solves the clamped text with none of that.
 - **Optimistic delete:** with the network down, the user must see that the delete did not complete.
 
