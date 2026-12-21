@@ -1,15 +1,18 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { Post } from "@/lib/posts";
 import { AuthorFilter } from "./author-filter";
 import { listAuthors, parseUserId, showAuthor } from "./authors";
 import { Button } from "./button";
 import { DeleteDialog } from "./delete-dialog";
 import { PostCard, SkeletonCard } from "./post-card";
+import { Snackbar, useSnackbar } from "./snackbar";
 import { StateBox } from "./state-box";
 import { useOnline } from "./use-online";
+import { useOutbox } from "./use-outbox";
 import { usePosts, type LoadedPosts, type PostsRequest } from "./use-posts";
 
 const SKELETON_CARDS = 6;
@@ -17,6 +20,9 @@ const SKELETON_CARDS = 6;
 const LIST = "grid items-start gap-4 md:grid-cols-2 md:gap-6 lg:grid-cols-3";
 
 const SLOW = "Slow connection, still trying…";
+
+const DELETED = "Post deleted.";
+const QUEUED = "Couldn't reach the server. The post will be deleted when the connection is back.";
 
 function countPosts(count: number) {
   return count === 1 ? "1 post" : `${count} posts`;
@@ -117,18 +123,12 @@ export function PostsViewFallback() {
 
 export function PostsView() {
   const { loaded, request, users, reload, removePost } = usePosts();
+  const snackbar = useSnackbar();
   // The post whose delete is being confirmed. The dialog is mounted only while it is set.
   const [deleteTarget, setDeleteTarget] = useState<Post | null>(null);
   const filterRef = useRef<HTMLSelectElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const requestedUserId = parseUserId(useSearchParams().get("userId"));
-
-  // The button disappears with the empty state, so the focus moves to the filter
-  // instead of falling back to the top of the page.
-  function showAllPosts() {
-    showAuthor(null);
-    filterRef.current?.focus();
-  }
 
   const posts = loaded?.posts ?? [];
   const authors = listAuthors(loaded?.authorIds ?? [], users);
@@ -137,12 +137,64 @@ export function PostsView() {
   const visiblePosts = selected ? posts.filter((post) => post.userId === selected.id) : posts;
   const authorNames = new Map(authors.map((author) => [author.id, author.name]));
 
-  function deleteButton(postId: number) {
-    return listRef.current?.querySelector<HTMLButtonElement>(`[data-delete-id="${postId}"]`);
+  // The button that takes the focus on a card: Delete, or Undo while a delete waits.
+  function cardButton(postId: number) {
+    return listRef.current?.querySelector<HTMLButtonElement>(
+      `[data-delete-id="${postId}"], [data-undo-id="${postId}"]`,
+    );
+  }
+
+  function cardOf(postId: number) {
+    return listRef.current?.querySelector(`[data-post-id="${postId}"]`);
+  }
+
+  // A card about to disappear passes the focus to the next card (the previous one for the
+  // last card, the filter when no card is left). A keyboard user deleting several posts keeps
+  // their place in the list.
+  function focusNeighborOf(postId: number) {
+    const index = visiblePosts.findIndex((post) => post.id === postId);
+    // -1 if the filter changed while the dialog was open: the filter takes the focus.
+    const neighbor = index === -1 ? undefined : (visiblePosts[index + 1] ?? visiblePosts[index - 1]);
+    const nextFocus = neighbor ? cardButton(neighbor.id) : filterRef.current;
+    nextFocus?.focus();
+  }
+
+  // A queued delete confirmed by a sync. The focus moves only if it was on that card, such as
+  // on its Undo button: the user may be anywhere else on the page.
+  function removeSyncedPost(postId: number) {
+    if (cardOf(postId)?.contains(document.activeElement)) focusNeighborOf(postId);
+    removePost(postId);
+  }
+
+  // A queued delete refused by the server: the card swaps Undo for its Delete button again.
+  // If the focus was on Undo, it moves to that Delete button instead of the top of the page.
+  function restoreSyncedPost(postId: number, restore: () => void) {
+    const hadFocus = cardOf(postId)?.contains(document.activeElement);
+    flushSync(restore);
+    if (hadFocus) cardButton(postId)?.focus();
+  }
+
+  const outbox = useOutbox({
+    onDeleted: removeSyncedPost,
+    onRestored: restoreSyncedPost,
+    announce: snackbar.announce,
+  });
+
+  // A successful load means the connection works, so the queued deletes are sent.
+  const { sync } = outbox;
+  useEffect(() => {
+    if (request.status === "done") void sync();
+  }, [request, sync]);
+
+  // The button disappears with the empty state, so the focus moves to the filter
+  // instead of falling back to the top of the page.
+  function showAllPosts() {
+    showAuthor(null);
+    filterRef.current?.focus();
   }
 
   function cancelDelete() {
-    if (deleteTarget) deleteButton(deleteTarget.id)?.focus();
+    if (deleteTarget) cardButton(deleteTarget.id)?.focus();
     setDeleteTarget(null);
   }
 
@@ -153,17 +205,35 @@ export function PostsView() {
     reload();
   }
 
-  // The card and its button disappear, so the focus moves to the next card's Delete button
-  // (the previous one for the last card, the filter when no card is left). A keyboard user
-  // deleting several posts keeps their place in the list.
+  // The server confirmed the delete: the card and its button disappear.
   function removeDeletedPost(deleted: Post) {
-    const index = visiblePosts.findIndex((post) => post.id === deleted.id);
-    // -1 if the filter changed while the dialog was open: the filter takes the focus.
-    const neighbor = index === -1 ? undefined : (visiblePosts[index + 1] ?? visiblePosts[index - 1]);
-    const nextFocus = neighbor ? deleteButton(neighbor.id) : filterRef.current;
-    nextFocus?.focus();
+    focusNeighborOf(deleted.id);
     removePost(deleted.id);
     setDeleteTarget(null);
+    snackbar.announce(DELETED);
+  }
+
+  // The card swaps its Delete and Undo buttons in each of these, so the change is rendered
+  // at once (flushSync) and the focus moves to the button that took the place of the old one.
+  function queueDelete(post: Post) {
+    flushSync(() => {
+      outbox.enqueue(post.id);
+      setDeleteTarget(null);
+    });
+    // The card is hidden if the filter changed while the dialog was open: the filter takes
+    // the focus, as after a confirmed delete.
+    (cardButton(post.id) ?? filterRef.current)?.focus();
+    snackbar.announce(QUEUED);
+  }
+
+  function undoDelete(post: Post) {
+    flushSync(() => outbox.undo(post.id));
+    cardButton(post.id)?.focus();
+  }
+
+  function retryDelete(post: Post) {
+    flushSync(() => outbox.retry(post.id));
+    cardButton(post.id)?.focus();
   }
 
   return (
@@ -224,11 +294,14 @@ export function PostsView() {
       {loaded && visiblePosts.length > 0 && (
         <ul ref={listRef} className={LIST}>
           {visiblePosts.map((post) => (
-            <li key={post.id}>
+            <li key={post.id} data-post-id={post.id}>
               <PostCard
                 post={post}
                 authorName={authorNames.get(post.userId) ?? `User ${post.userId}`}
+                deleteState={outbox.deleteState(post.id)}
                 onDelete={setDeleteTarget}
+                onUndo={undoDelete}
+                onRetry={retryDelete}
               />
             </li>
           ))}
@@ -236,8 +309,15 @@ export function PostsView() {
       )}
 
       {deleteTarget && (
-        <DeleteDialog post={deleteTarget} onCancel={cancelDelete} onDeleted={removeDeletedPost} />
+        <DeleteDialog
+          post={deleteTarget}
+          onCancel={cancelDelete}
+          onDeleted={removeDeletedPost}
+          onQueued={queueDelete}
+        />
       )}
+
+      <Snackbar message={snackbar.message} onDismiss={snackbar.dismiss} />
     </>
   );
 }

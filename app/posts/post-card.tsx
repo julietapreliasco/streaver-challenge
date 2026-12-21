@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { Post } from "@/lib/posts";
+import type { DeleteState } from "./use-outbox";
 
 const CARD = "flex flex-col gap-3 rounded-xl border border-border bg-surface p-6";
 
@@ -26,9 +27,82 @@ function TrashIcon() {
   );
 }
 
-type PostCardProps = { post: Post; authorName: string; onDelete: (post: Post) => void };
+const CARD_ACTION =
+  "rounded-lg border-[1.5px] border-ink bg-surface px-3 py-1 text-sm font-bold hover:bg-page focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink aria-disabled:opacity-50";
 
-export function PostCard({ post, authorName, onDelete }: PostCardProps) {
+type DeleteStatusProps = {
+  post: Post;
+  state: DeleteState;
+  onUndo: (post: Post) => void;
+  onRetry: (post: Post) => void;
+};
+
+// Shown instead of the Delete button while a delete waits in the outbox or after it failed:
+// the card stays until the server confirms. The labels name the post, like the Delete button.
+// data-undo-id lets the page move the focus here.
+function DeleteStatus({ post, state, onUndo, onRetry }: DeleteStatusProps) {
+  const sending = state === "sending";
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-accent-pink px-3 py-2">
+      <p className="text-sm leading-normal">
+        {state === "failed" ? (
+          <>
+            <span className="font-bold">Couldn&apos;t delete</span> · server error
+          </>
+        ) : (
+          <>
+            <span className="font-bold">Pending deletion</span> ·{" "}
+            {sending ? "syncing…" : "will sync when online"}
+          </>
+        )}
+      </p>
+      <div className="flex gap-2">
+        {state === "failed" && (
+          <button
+            type="button"
+            aria-label={`Retry delete: ${post.title}`}
+            onClick={() => onRetry(post)}
+            className={CARD_ACTION}
+          >
+            Retry
+          </button>
+        )}
+        {/* aria-disabled instead of disabled: a disabled button drops the focus to the body. */}
+        <button
+          type="button"
+          aria-label={`Undo delete: ${post.title}`}
+          aria-disabled={sending}
+          data-undo-id={post.id}
+          onClick={() => {
+            if (!sending) onUndo(post);
+          }}
+          className={CARD_ACTION}
+        >
+          Undo
+        </button>
+      </div>
+    </div>
+  );
+}
+
+type PostCardProps = {
+  post: Post;
+  authorName: string;
+  // null when no delete is waiting or failed.
+  deleteState: DeleteState | null;
+  onDelete: (post: Post) => void;
+  onUndo: (post: Post) => void;
+  onRetry: (post: Post) => void;
+};
+
+export function PostCard({
+  post,
+  authorName,
+  deleteState,
+  onDelete,
+  onUndo,
+  onRetry,
+}: PostCardProps) {
   const [expanded, setExpanded] = useState(false);
   // Whether the collapsed body is cut by the 3-line clamp. A body that fits gets no button.
   const [clamped, setClamped] = useState(false);
@@ -56,19 +130,21 @@ export function PostCard({ post, authorName, onDelete }: PostCardProps) {
         </span>
         <div className="flex shrink-0 items-center gap-1">
           <p className="text-xs text-muted">#{post.id}</p>
-          {/* The label names the post, so a screen reader does not hear 100 identical buttons.
-              data-delete-id lets the page move the focus here after a nearby card is deleted.
-              The negative margin keeps the 32 px target from making the row taller. */}
-          <button
-            type="button"
-            aria-label={`Delete post: ${post.title}`}
-            title="Delete post"
-            data-delete-id={post.id}
-            onClick={() => onDelete(post)}
-            className="-my-[5px] -mr-2 rounded-lg p-[7px] text-muted hover:bg-accent-pink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-          >
-            <TrashIcon />
-          </button>
+          {deleteState === null && (
+            // The label names the post, so a screen reader does not hear 100 identical buttons.
+            // data-delete-id lets the page move the focus here after a nearby card is deleted.
+            // The negative margin keeps the 32 px target from making the row taller.
+            <button
+              type="button"
+              aria-label={`Delete post: ${post.title}`}
+              title="Delete post"
+              data-delete-id={post.id}
+              onClick={() => onDelete(post)}
+              className="-my-[5px] -mr-2 rounded-lg p-[7px] text-muted hover:bg-accent-pink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+            >
+              <TrashIcon />
+            </button>
+          )}
         </div>
       </div>
       <h2 className="text-lg leading-[1.3] font-bold break-words">{post.title}</h2>
@@ -93,6 +169,9 @@ export function PostCard({ post, authorName, onDelete }: PostCardProps) {
               identical buttons. */}
           <span className="sr-only">: {post.title}</span>
         </button>
+      )}
+      {deleteState && (
+        <DeleteStatus post={post} state={deleteState} onUndo={onUndo} onRetry={onRetry} />
       )}
     </article>
   );

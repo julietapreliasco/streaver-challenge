@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CONNECTION_ERROR } from "./fetch-json";
-import { DELETE_TIMEOUT_ERROR, deletePost, type DeleteResult } from "./posts";
+import { deletePost, type DeleteResult } from "./posts";
 
 // Never answers, but rejects when its signal aborts, as a real fetch does.
 function hangingFetch() {
@@ -35,7 +34,7 @@ describe("deletePost", () => {
     expect(result).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
 
-    expect(result).toEqual({ ok: false, message: DELETE_TIMEOUT_ERROR });
+    expect(result).toEqual({ status: "unreachable" });
     await vi.runAllTimersAsync();
     expect(fetchMock).toHaveBeenCalledOnce();
   });
@@ -46,7 +45,35 @@ describe("deletePost", () => {
 
     const result = await deletePost(7);
 
-    expect(result).toEqual({ ok: false, message: CONNECTION_ERROR });
+    expect(result).toEqual({ status: "unreachable" });
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["a 204", new Response(null, { status: 204 }), { status: "deleted" }],
+    [
+      "a 404 with NOT_FOUND",
+      Response.json({ error: { code: "NOT_FOUND", message: "Post 7 does not exist." } }, { status: 404 }),
+      { status: "deleted" },
+    ],
+    [
+      "a 404 without NOT_FOUND",
+      new Response("<html>Not found</html>", { status: 404 }),
+      { status: "rejected", message: "The server answered with HTTP 404." },
+    ],
+    [
+      "a 400",
+      Response.json({ error: { code: "INVALID_ID", message: "Invalid id." } }, { status: 400 }),
+      { status: "rejected", message: "Invalid id." },
+    ],
+    [
+      "a 500",
+      Response.json({ error: { code: "INTERNAL_ERROR", message: "Something went wrong." } }, { status: 500 }),
+      { status: "failed", message: "Something went wrong." },
+    ],
+  ])("classifies %s", async (_name, response, expected) => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => response));
+
+    expect(await deletePost(7)).toEqual(expected);
   });
 });
