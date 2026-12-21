@@ -19,7 +19,7 @@ The app lists posts from its own API (Next.js, Prisma and SQLite), filters them 
 - **Pagination:** none, because the brief asks for all posts and there are 100. `Post.userId` has an index. To scale: cursor pagination and server-side filtering.
 - **Fields:** Post is stored whole (id, userId, title, body). User keeps only id, name, username and email.
 - **Seed:** reads a committed JSON snapshot (`prisma/data/*.json`), validated with Zod, and is idempotent. `db:reset` restores the data.
-- **Errors:** a persistent inline banner with Retry and "Last updated" for loading, an error inside the dialog for a direct delete, and a hand-made accessible snackbar for every delete result outside the dialog: a confirmed delete, a queued delete and the outbox sync results.
+- **Errors:** a persistent inline banner with Retry and "Last updated" for loading, an error inside the dialog for a direct delete, and a hand-made accessible snackbar for every delete result outside the dialog: a confirmed delete, a queued delete and the outbox sync results. It shows one message at a time (the latest replaces the previous one), closes by itself after about 6 s unless hovered or focused, has a close button and no actions; a sync gives one summary message.
 - **Runtime:** local only, no deploy, no Docker. A minimal CI with lint, typecheck, test and build.
 
 **Unstable connections: approach B (A first, then B)**
@@ -31,7 +31,7 @@ The app lists posts from its own API (Next.js, Prisma and SQLite), filters them 
   - 4xx: the delete is rolled back and an error is shown. 5xx: an error with Retry. A 404 with `code: "NOT_FOUND"` counts as success: the post is already gone, for example because the response to an earlier attempt was lost. A 404 without that code (such as a wrong URL) is treated like any other 4xx, so a bug does not look like a successful delete.
   - 5xx during sync: the item leaves the queue, the card shows "Couldn't delete · Retry" and the snackbar announces it.
 - The outbox syncs on page load, on `visibilitychange`, after each successful GET and on `online`, with a flag so two syncs never run at once. A delete is queued when the fetch fails, never based on `navigator.onLine`.
-- The visible list is derived from the server list and the outbox.
+- The visible list is derived from the server list and the outbox. The outbox lives in its own `useOutbox` hook, which `PostsView` combines with `usePosts` (a confirmed sync calls `removePost`).
 - Escape is blocked while the dialog shows "Deleting…".
 
 **AI workflow** (see [ai-workflow.md](ai-workflow.md))
