@@ -41,12 +41,14 @@ Details and limits are in [docs/ai-workflow.md](docs/ai-workflow.md).
 ## Posts page
 
 - **`/` redirects to `/posts` with a 307.** The app has one page, and a temporary redirect is not cached forever by browsers.
+- **No pagination.** The brief asks for all the posts, and there are 100. If the list grew, the next step would be cursor pagination with the filter on the server.
 - **The posts load in a `useEffect`, not with Suspense.** Suspense shows the fallback again on every refetch, which would hide loaded data on a bad connection.
 - **The client validates the API response with Zod.** A response with the wrong shape shows the error state instead of breaking a card.
 - **The card body expands in place, with no detail route.** The body is clamped to 3 lines, and "Show more" appears only when the text is cut. It works offline and needs no new endpoint; a `/posts/[id]` route would fail offline when it was not prefetched.
 
 ## Author filter
 
+- **The filter runs on the client over the full list.** One cached list covers every author, so filtering works offline. The API has no `?userId=` parameter, since nothing needs it yet.
 - **The filter changes the URL with `history.pushState`, not `router.push`.** `router.push` asks the server for the page, so filtering would fail offline; `pushState` needs no network, and back and forward still work.
 - **The posts do not wait for the users.** The brief asks to list the posts and filter them by `userId`, and the posts alone cover both. If `/api/users` fails, the author shows as "User N".
 - **An invalid or unknown `userId` shows all posts.** A broken link still shows the posts instead of an empty page.
