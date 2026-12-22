@@ -35,6 +35,26 @@ npm start
 
 `npm run dev` never registers the service worker, and it removes one left by an earlier `npm start` on the same address. The service worker covers all of `http://localhost:3000`, so before running another project on that port, remove it in DevTools: **Application** → **Service workers** → **Unregister**.
 
+## Try a failing server
+
+This works with `npm run dev` too. In Chrome DevTools, open **Network request blocking** (⋮ → **More tools**), add the pattern `*/api/posts*` (it covers the list and the deletes), then reload:
+
+- **First visit, no saved posts:** after the retries, the page shows "Couldn't load posts" with Retry.
+- **Posts already saved:** they stay visible with "Couldn't refresh the posts.", the "Last updated" time and Retry.
+- **Delete with the request blocked:** the card stays as "Pending deletion" with Undo. Remove the pattern and the delete syncs on the next refresh, when the tab comes back into view or when the connection returns.
+
+To restore the deleted posts, run `npm run db:seed`.
+
+## Manual checklist
+
+jsdom cannot run a few behaviors, so the unit, integration and component tests do not cover them. There are no end-to-end tests (see [assumptions.md](assumptions.md)), so check them by hand:
+
+- [ ] The delete dialog opens as a modal, traps the focus, and closes with Escape or Cancel. While it says "Deleting…", Escape does nothing.
+- [ ] After a delete, the focus moves to the next card's Delete button.
+- [ ] Choosing an author updates `?userId=` in the URL, and the browser's back and forward buttons change the filter.
+- [ ] Offline (DevTools → **Network** → **Offline**), a delete shows "Pending deletion". Back online, the card goes away and a message confirms the delete.
+- [ ] With `npm run build && npm start`, after one online visit, an offline reload of `/posts` still opens the page (see [Try it offline](#try-it-offline)).
+
 ## Scripts
 
 - `npm run dev`: start the development server
@@ -51,3 +71,10 @@ npm start
 ## Assumptions
 
 Assumptions and trade-offs are logged in [assumptions.md](assumptions.md).
+
+## How it was built
+
+The project was built step by step with Claude Code, one branch and one pull request per step:
+
+- [docs/plan.md](docs/plan.md): the decisions, the ambiguities in the brief and the steps.
+- [docs/ai-workflow.md](docs/ai-workflow.md): the loop, which rules are advice and which are enforced by hooks, and where the AI got it wrong.
